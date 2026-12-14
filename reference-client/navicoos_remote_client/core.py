@@ -10,6 +10,7 @@ BUTTON_MAP: Dict[int, Tuple[str, str]] = {
     0x03: ('Up', 'Zoom In'),
     0x04: ('Down', 'Zoom Out'),
     0x05: ('p', 'Power'),
+    0x06: ('x', 'Waypoint'),  # Elite Ti / HDS Touch only; same KEY_X as Mark
     0x07: ('Return', 'Enter'),
     0x08: ('c', 'Cancel'),
     0x09: ('o', 'MOB'),
@@ -53,15 +54,17 @@ def parse_ping_reply(data: bytes, keyCodes: Dict[str, int]) -> int:
     """Parse ping reply to extract device info, keycodes, and resolution."""
     # Skip length (2) + opcode (2)
     payload = data[4:]
-    pingid, str1_b, str2_b, version_b = struct.unpack_from('>I 32s 32s 24s', payload, 0)
-    str1 = strip0(str1_b)
-    str2 = strip0(str2_b)
+    # ping id(4) reserved(1) model(32) friendly name(32) firmware(16) flags(4) count(4)
+    # See docs/reference/messages.md#0x0002-ping_reply
+    pingid, _reserved, model_b, friendly_b, version_b, flags, count = struct.unpack_from(
+        '>I B 32s 32s 16s I I', payload, 0)
+    model = strip0(model_b)
+    friendly = strip0(friendly_b)
     version = strip0(version_b)
 
-    logging.info('Device: %s (%s), Version: %s' % (str1, str2, version))
+    logging.info('Device: %s (%s), Version: %s, flags 0x%x' % (friendly, model, version, flags))
 
-    # Keycode table starts at payload offset 92
-    count = payload[92]
+    # Keycode table starts at payload offset 93
     logging.info('Device reports %d buttons' % count)
 
     logging.info("Discovered keycodes from device:")

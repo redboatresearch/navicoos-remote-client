@@ -151,8 +151,10 @@ Deno.serve({ port: 8080 }, (req) => {
           height: control.info.height,
         }));
         console.log(
-          `[relay] control ready: ${control.info.name} (${control.info.model}), ` +
-            `${control.buttons.length} buttons, ${control.info.width}x${control.info.height}`,
+          `[relay] control ready: ${control.info.friendlyName} (${control.info.model}, ` +
+            `fw ${control.info.version}), ` +
+            `${control.buttons.filter((b) => b.reported).length} buttons reported, ` +
+            `${control.info.width}x${control.info.height}`,
         );
       } catch (err) {
         console.error("[relay] control connect failed (video unaffected):", err);
@@ -162,7 +164,7 @@ Deno.serve({ port: 8080 }, (req) => {
     // Browser -> relay control messages: forward touch/key to the device.
     socket.onmessage = (ev) => {
       if (!controlReady || typeof ev.data !== "string") return;
-      let msg: { t?: string; x?: number; y?: number; e?: number; label?: string };
+      let msg: { t?: string; x?: number; y?: number; e?: number | string; label?: string };
       try {
         msg = JSON.parse(ev.data);
       } catch {
@@ -170,9 +172,12 @@ Deno.serve({ port: 8080 }, (req) => {
       }
       try {
         if (msg.t === "touch" && typeof msg.x === "number" && typeof msg.y === "number") {
-          control.sendTouch(msg.x, msg.y, (msg.e ?? 0) as TouchEvent);
+          control.sendTouch(msg.x, msg.y, (typeof msg.e === "number" ? msg.e : 0) as TouchEvent);
         } else if (msg.t === "key" && typeof msg.label === "string") {
-          control.pressButton(msg.label);
+          // e: "down" / "up" for held buttons (long-press); absent = click.
+          if (msg.e === "down") control.buttonDown(msg.label);
+          else if (msg.e === "up") control.buttonUp(msg.label);
+          else control.pressButton(msg.label);
         }
       } catch (err) {
         console.error("[relay] control send failed:", err);

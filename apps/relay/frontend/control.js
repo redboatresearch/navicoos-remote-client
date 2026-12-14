@@ -5,7 +5,9 @@
 //
 // Wire format to the relay (JSON over the same WebSocket as video):
 //   {t:"touch", x, y, e}   e: 0=down 1=move 2=up   x/y in device pixels
-//   {t:"key", label}       label is a device button's function name
+//   {t:"key", label, e}    label is a device button's function name;
+//                          e: "down" on press, "up" on release, so holding a
+//                          button gives the MFD a real long press
 
 const MOVE_INTERVAL_MS = 16; // throttle pointermove (~60Hz); down/up always sent.
 
@@ -13,7 +15,7 @@ const MOVE_INTERVAL_MS = 16; // throttle pointermove (~60Hz); down/up always sen
  * Wire up touch + button control. Call once per `control` message.
  * @param canvas the video <canvas>
  * @param ws the open WebSocket to the relay
- * @param cfg {buttons:[{label,keycode}], width, height}
+ * @param cfg {buttons:[{index,label,keycode,reported}], width, height}
  */
 export function setupControls(canvas, ws, cfg) {
   const W = cfg.width || 1280;
@@ -72,9 +74,29 @@ export function setupControls(canvas, ws, cfg) {
   bar.replaceChildren();
   for (const btn of cfg.buttons || []) {
     const el = document.createElement("button");
-    el.className = "mfd-btn";
+    el.className = btn.reported === false ? "mfd-btn unreported" : "mfd-btn";
     el.textContent = btn.label;
-    el.addEventListener("click", () => send({ t: "key", label: btn.label }));
+    if (btn.reported === false) {
+      el.title = "Not in this display's key table; the daemon still injects it (untested per model)";
+    }
+    // Press on pointerdown, release on pointerup/cancel/leave: the hold time
+    // is what the MFD uses for long-press actions (Power off, MOB, WheelKey).
+    let held = false;
+    const release = () => {
+      if (!held) return;
+      held = false;
+      send({ t: "key", label: btn.label, e: "up" });
+    };
+    el.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      if (held) return;
+      held = true;
+      el.setPointerCapture(ev.pointerId);
+      send({ t: "key", label: btn.label, e: "down" });
+    });
+    el.addEventListener("pointerup", release);
+    el.addEventListener("pointercancel", release);
+    el.addEventListener("lostpointercapture", release);
     bar.appendChild(el);
   }
 }
