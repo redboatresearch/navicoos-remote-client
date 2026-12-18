@@ -28,6 +28,27 @@ The PING_REPLY table tells a client which buttons the product's bezel has. It do
 
 `waypoint` and `mark` share `KEY_X`; the enum separates them, but the display receives the same key.
 
+### Action IDs
+
+The browser does not send these key names or codes. It sends the action IDs defined in [`packages/protocol`](../../packages/protocol/src/index.ts), and the relay turns each into key presses with its own timing. A key with a different long-press function has two IDs.
+
+| Key name | Action IDs |
+|---|---|
+| `page` | `page` |
+| `menu` | `menu` |
+| `zoomin` | `zoom_in` |
+| `zoomout` | `zoom_out` |
+| `power` | `system_controls` (short press), `power_off` (long press) |
+| `waypoint` | `waypoint` |
+| `enter` | `enter` |
+| `cancel` | `cancel` |
+| `mob` | `mob_trigger` |
+| `goto` | `goto` (short press), `goto_direct` (long press) |
+| `mark` | `mark` |
+| `user` | `wheelkey` (short press), `wheelkey_alt` (long press) |
+
+The remaining action IDs have no key on port 6633: `touch` is the TOUCH message, and `rotary_step`, `dpad_move`, `win_cycle`, `win_maximize` and `text_input` need another transport. STBY/AUTO has no action ID.
+
 The reference client's 11-entry `BUTTON_MAP` is the NSS evo3 table without index 6. Index 6 appears only on Elite Ti and HDS Touch.
 
 ## Key tables per product family

@@ -8,6 +8,8 @@ Today the browser sends raw 6633 KEY messages (Linux key code plus press or rele
 
 The plan is to stop forwarding key codes and send actions instead.
 
+The agreed wire types for this are in [`packages/protocol`](../../packages/protocol/src/index.ts); where they differ from the sketch below, the types win. They have `action`, `hold_start`, `hold_end` and touch, and their action IDs differ from the names listed here ([mapping](../reference/key-codes.md#action-ids)). `hold(action, ms)`, `repeat` and `chord` are not in the types: the server owns timing, so a timed hold is its own action ID (for example `power_off`) and the browser never sends a duration, a count or a key combination.
+
 **Browser to server.** Messages name what the user means, not the code:
 
 - `click(action)`: short press and release, e.g. `mob`, `page`, `zoom_in`, `wheel_key`.
