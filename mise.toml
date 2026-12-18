@@ -29,7 +29,7 @@ description = "Everything CI runs"
 depends = ["lint", "typecheck", "test", "build"]
 
 [tasks.relay]
-description = "Run the relay, serving the built app: mise run relay <ip> [client-mac] [rtsp-port] [listen-port]"
+description = "Run the relay, serving the built app: mise run relay [--host <addr>] [--quiet] <ip> [client-mac] [rtsp-port] [listen-port]"
 run = "node apps/relay/main.ts"
 
 [tasks.web]

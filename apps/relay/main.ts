@@ -8,6 +8,7 @@ import type { ClientMessage, RelayState, ServerMessage } from "@nos-mirror/proto
 import type { StreamConfig } from "@nos-mirror/rtsp";
 import { ControlClient, RtspClient } from "@nos-mirror/rtsp";
 import { WebSocket, WebSocketServer } from "ws";
+import { parseOptions, type RelayOptions, startupLines, USAGE } from "./cli.ts";
 import { encodeFrame, FrameGate, makeToMicros } from "./frames.ts";
 import { KeyRunner } from "./keys.ts";
 import { ParamSets } from "./params.ts";
@@ -20,22 +21,14 @@ import {
 } from "./session.ts";
 import { serveStatic, WEB_DIST } from "./static.ts";
 
-const args = process.argv.slice(2);
-const IP = args[0] ?? "192.168.0.1";
-// Client MAC for the 6633 AUTH handshake, argv[1].
-const CLIENT_ID = args[1] ?? "00:11:22:33:44:55";
-// RTSP port, argv[2]. A real MFD serves 554; a forwarded one may not.
-const RTSP_PORT = Number(args[2] ?? 554);
 const STREAM_PATH = "/screenmirror";
-// Port this relay serves the app and its WebSocket on, argv[3].
-const LISTEN_PORT = Number(args[3] ?? 8080);
 
 /** Seconds between attempts to reopen a lost or refused control connection. */
 const CONTROL_RETRY_MS = 5000;
 
 /** One browser connection: drive RTSP video and the control channel for it. */
-function handleSocket(socket: WebSocket): void {
-  const client = new RtspClient(IP, RTSP_PORT, STREAM_PATH);
+function handleSocket(socket: WebSocket, opts: RelayOptions): void {
+  const client = new RtspClient(opts.ip, opts.rtspPort, STREAM_PATH);
   // Without a listener an "error" event would crash the process.
   client.on("error", (err: Error) => console.warn(`[relay] rtsp: ${err.message}`));
   let control: ControlClient | null = null;
@@ -92,7 +85,7 @@ function handleSocket(socket: WebSocket): void {
 
   // A control failure never takes down the (already working) video.
   const connectControl = async () => {
-    const c = new ControlClient(IP, CLIENT_ID);
+    const c = new ControlClient(opts.ip, opts.clientId);
     control = c;
     c.onChange = () => publish(relay === "connected" ? "connected" : "authorizing");
     const lost = (what: string, err: unknown) => {
@@ -263,6 +256,13 @@ function lanAddresses(): string[] {
 }
 
 if (import.meta.main) {
+  let opts: RelayOptions;
+  try {
+    opts = parseOptions(process.argv.slice(2), process.env);
+  } catch (err) {
+    console.error(`${(err as Error).message}\n${USAGE}`);
+    process.exit(2);
+  }
   const tls = tlsOptions();
   const wss = new WebSocketServer({ noServer: true });
 
@@ -281,13 +281,15 @@ if (import.meta.main) {
       sock.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
       return;
     }
-    wss.handleUpgrade(req, sock, head, handleSocket);
+    wss.handleUpgrade(req, sock, head, (ws) => handleSocket(ws, opts));
   });
 
-  server.listen(LISTEN_PORT, "0.0.0.0", () => {
-    const scheme = tls ? "https" : "http";
-    console.log(`Relay for ${IP}, serving the app on ${scheme}://localhost:${LISTEN_PORT}/`);
-    for (const a of lanAddresses()) console.log(`  on the LAN: ${scheme}://${a}:${LISTEN_PORT}/`);
-    if (!tls) console.log("  (plain HTTP: video plays on localhost only; see README for HTTPS)");
+  server.on("error", (err) => {
+    console.error(`[relay] cannot listen on ${opts.host}:${opts.listenPort}: ${err.message}`);
+    process.exit(1);
+  });
+  server.listen(opts.listenPort, opts.host, () => {
+    for (const line of startupLines(opts, tls ? "https" : "http", lanAddresses()))
+      console.log(line);
   });
 }

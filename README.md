@@ -49,7 +49,7 @@ pnpm install
 | `mise run build` | Builds the web app to `apps/web/dist` |
 | `mise run check` | All of the above except `format`; what CI runs |
 | `mise run dev <ip> [client-mac] [rtsp-port] [relay-port]` | Relay and the Vite dev server together |
-| `mise run relay <ip> [client-mac] [rtsp-port] [listen-port]` | Relay only |
+| `mise run relay [--host <addr>] [--quiet] <ip> [client-mac] [rtsp-port] [listen-port]` | Relay only |
 
 ## Running it
 
@@ -91,6 +91,18 @@ mise run relay 192.168.0.1 00:11:22:33:44:55 554 8080
 Open `http://localhost:8080`. If the UI has not been built, the page says to
 run `mise run build`. Rebuild after pulling changes; a running relay picks up
 the new build on the next page load.
+
+The relay listens on every interface and prints its LAN addresses at startup.
+Two options, before or after the positional arguments, change that:
+
+- `--host <addr>` (or `RELAY_HOST`) listens on one address only. With a
+  loopback address such as `127.0.0.1` nothing else on the network can reach
+  the relay, and it prints that URL instead of the LAN addresses.
+- `--quiet` (or `RELAY_QUIET=1`) leaves the LAN addresses out.
+
+```sh
+mise run relay --host 127.0.0.1 192.168.0.1 00:11:22:33:44:55 554 8080
+```
 
 ### Production over HTTPS (phones and tablets on the LAN)
 
