@@ -130,3 +130,7 @@ MFD_IP=10.0.0.5 docker compose up --build   # or edit docker-compose.yml
 The original native macOS remote display + control client lives in
 [`reference-client/`](./reference-client/). It remains the reference for the
 control protocol (`core.py`) and is unaffected by this Deno project.
+
+## License
+
+This project is MIT licensed; see [LICENSE](LICENSE). packages/rtsp includes code ported from Yellowstone, also under MIT; see [packages/rtsp/LICENSE-yellowstone](packages/rtsp/LICENSE-yellowstone).
