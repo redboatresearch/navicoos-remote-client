@@ -51,9 +51,7 @@ export class EventEmitter {
   emit(event: string, ...args: unknown[]): boolean {
     const bucket = this._registry.get(event);
     const hasListeners = bucket !== undefined && bucket.length > 0;
-    this._target.dispatchEvent(
-      new CustomEvent<unknown[]>(event, { detail: args }),
-    );
+    this._target.dispatchEvent(new CustomEvent<unknown[]>(event, { detail: args }));
     return hasListeners;
   }
 

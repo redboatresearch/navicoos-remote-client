@@ -26,12 +26,11 @@ export class H264Depacketizer {
   // timestamp advances without a preceding marker bit.
   private lastTimestamp: number | null = null;
 
-  constructor(
-    public readonly onAccessUnit: (
-      nals: Uint8Array[],
-      meta: AccessUnitMeta,
-    ) => void,
-  ) {}
+  public readonly onAccessUnit: (nals: Uint8Array[], meta: AccessUnitMeta) => void;
+
+  constructor(onAccessUnit: (nals: Uint8Array[], meta: AccessUnitMeta) => void) {
+    this.onAccessUnit = onAccessUnit;
+  }
 
   /**
    * Faithful port of Yellowstone's processRTPPacket().
@@ -126,15 +125,14 @@ export class H264Depacketizer {
         // Parse Fragmentation Unit Header
         const fu_header_s = (packet[1] >> 7) & 0x01; // start marker
         const fu_header_e = (packet[1] >> 6) & 0x01; // end marker
-        // deno-lint-ignore no-unused-vars
         const fu_header_r = (packet[1] >> 5) & 0x01; // reserved. should be 0
         const fu_header_type = (packet[1] >> 0) & 0x1f; // Original NAL unit header
 
         if (fu_header_s == 1) {
           // Start of fragment: reset the partial and seed it with the
           // reconstructed NAL header, then append this packet's payload.
-          const reconstructed_nal_header = (nal_header_f_bit << 7) +
-            (nal_header_nri << 5) + fu_header_type;
+          const reconstructed_nal_header =
+            (nal_header_f_bit << 7) + (nal_header_nri << 5) + fu_header_type;
           partialNal = [reconstructed_nal_header];
           for (let x = 2; x < packet.length; x++) partialNal.push(packet[x]);
         } else if (partialNal.length > 0) {

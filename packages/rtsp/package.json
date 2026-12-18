@@ -1,0 +1,19 @@
+{
+  "name": "@nos-mirror/rtsp",
+  "private": true,
+  "type": "module",
+  "exports": "./mod.ts",
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "sdp-transform": "2.15.0"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/sdp-transform": "2.15.0",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

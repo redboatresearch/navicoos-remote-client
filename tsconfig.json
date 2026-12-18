@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    // The probes predate these two checks; see packages/rtsp/tsconfig.json.
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false
+  },
+  // Only the probes; workspace packages have their own tsconfig.json.
+  "include": ["scripts"]
+}

@@ -1,132 +1,112 @@
-# navicoos-remote-client — Deno video client
+# navicoos-remote-client
 
-A standalone Deno/TypeScript video client for B&G/Navico marine chartplotters
-(MFDs). It opens the MFD's RTSP screen-mirror stream, demuxes H.264 over
-interleaved TCP, aggregates access units, and forwards them as AVCC over a
-WebSocket to a WebCodecs frontend that decodes to a `<canvas>`.
+A browser remote for B&G, Simrad and Lowrance (Navico) chartplotters. A relay
+server opens the display's RTSP screen-mirror stream and its remote-control
+port, and serves both to a browser over one WebSocket: H.264 video decoded
+with WebCodecs, and touch and key input going back.
 
-This replaces the legacy mpv-based video path. The touch/key control protocol
-back to the device is handled separately by the legacy Python client (see
-[`reference-client/`](./reference-client/)).
-
-> Status: scaffolding only. The modules under `src/` are stubs — see
-> `rtsp_client_spec.md` (the spec) for the implementation to fill in.
+The web UI is being rewritten. `apps/web` is an empty shell for it, and
+`packages/protocol` holds the message types the new UI and the relay will
+share. The relay that runs today still serves its own proof-of-concept page.
 
 ## Layout
 
 ```
-.
-├── deno.json          # tasks, fmt/lint config, compiler options
-├── src/               # Deno client
-│   ├── main.ts        # entry point: WebSocket relay + wiring (spec §3.5)
-│   ├── rtsp_client.ts # RTSP handshake + interleaved read loop (spec §3.4)
-│   ├── rtp.ts         # RTP header parsing (spec §3.1)
-│   ├── sdp.ts         # SDP parsing -> StreamConfig (spec §3.2)
-│   ├── depacketizer.ts# NAL reassembly -> AVCC access units (spec §3.3)
-│   └── types.ts       # shared wire contracts (spec §2)
-├── frontend/          # WebCodecs decoder served to webview / remote browser
-│   ├── index.html
-│   └── decoder.js     # VideoDecoder -> canvas (spec §5)
-├── scripts/           # transport/stream verification probes (added later)
-└── reference-client/  # legacy Python remote-control + RTSP client
+apps/relay/          relay server (Node) and its proof-of-concept page
+apps/web/            new web UI: Vite + Preact shell
+packages/protocol/   TypeScript types for the browser-relay WebSocket
+packages/rtsp/       RTSP client, H.264 depacketizer and control-port client
+scripts/             RTSP transport and stream probes
+reference-client/    original Python macOS client; unmaintained reference
+docs/                protocol reference and plans
+plans/               notes from building the relay
+Dockerfile, docker-compose.yml, docker/   relay behind a WireGuard tunnel
 ```
 
-## Running the dev relay
+`packages/*` and `apps/*` form a pnpm workspace. Packages are private and
+imported as TypeScript source; nothing is published. Node runs the `.ts` files
+directly, with no build step.
 
-The relay connects to the MFD over RTSP and serves a WebSocket on port 8080 (or `LISTEN_PORT`).
+## Prerequisites
+
+[mise](https://mise.jdx.dev). It installs the pinned Node, pnpm and Python
+from `mise.toml`:
 
 ```sh
-deno task start <IP>     # defaults to 192.168.0.1 if omitted
-deno task start <IP> [CLIENT_ID] [RTSP_PORT] [LISTEN_PORT]
+mise install
+pnpm install
 ```
 
-The optional arguments default to `00:11:22:33:44:55`, `554` and `8080`. For a
-device whose ports are forwarded to this machine, for example RTSP on 8554, with
-8080 already taken:
+## Tasks
+
+| Command | What it does |
+|---|---|
+| `mise run lint` | Biome lint and format check |
+| `mise run format` | Biome format and safe fixes; writes files |
+| `mise run typecheck` | `tsc` in every workspace package and for `scripts/` |
+| `mise run test` | Vitest in every workspace package |
+| `mise run build` | Builds the web app to `apps/web/dist` |
+| `mise run check` | All of the above except `format`; what CI runs |
+| `mise run dev` | Relay (default arguments) and the Vite dev server together |
+| `mise run relay <ip> [client-mac] [rtsp-port] [listen-port]` | Relay only |
+
+## Running the relay
+
+`mise run relay` runs `node apps/relay/main.ts <ip> [client-mac] [rtsp-port] [listen-port]`.
 
 ```sh
-deno task start 127.0.0.1 00:11:22:33:44:55 8554 8081
+mise run relay 192.168.0.1                           # the rest default
+mise run relay 127.0.0.1 00:11:22:33:44:55 8554 8081
 ```
 
-Point a browser (or the embedded webview) at the relay. Note: `VideoDecoder`
-requires a secure context — use `http://localhost` rather than a raw LAN IP
-(spec §6).
+The arguments default to `192.168.0.1`, `00:11:22:33:44:55`, `554` and `8080`.
+The relay connects to the display when a browser opens the page. The first
+connection from a new client MAC has to be accepted on the display's screen.
 
-## Probes
+Open `http://localhost:<listen-port>`. `VideoDecoder` needs a secure context,
+so use `localhost` or HTTPS, not a bare LAN address.
 
-Before relying on the pure-TypeScript transport, verify the device honors RTP
-interleaved over the RTSP TCP socket (spec §0):
+Probes for checking a display's RTSP behaviour:
 
 ```sh
-deno task probe:transport <IP>   # scripts/probe_transport.ts
-deno task probe:stream <IP>      # scripts/probe_stream.ts
+node scripts/probe_transport.ts <ip> [rtsp-port] [path] [--udp]
+node scripts/probe_stream.ts <ip> [rtsp-port] [path] [--secs=8]
 ```
 
-## Other tasks
-
-```sh
-deno task check      # type-check src/*.ts
-deno task fmt        # format
-deno task lint       # lint
-deno task compile    # build a single binary (deno compile --allow-net)
-```
+`scripts/probe_transport_ffprobe.sh <ip> [path] [rtsp-port]` cross-checks the
+transport with ffprobe.
 
 ## Docker (relay behind a WireGuard tunnel)
 
-To reach a chartplotter on a remote LAN, the relay runs inside a container
-based on [`linuxserver/wireguard`](https://docs.linuxserver.io/images/docker-wireguard/).
-The container brings up the WireGuard client, and an s6 service runs the Deno
-relay alongside it. The relay connects to the MFD lazily — only when a browser
-opens the WebSocket — so it reaches the device *through* the tunnel.
+To reach a chartplotter on a remote LAN, the relay runs in a container based on
+[`linuxserver/wireguard`](https://docs.linuxserver.io/images/docker-wireguard/).
+The container brings up the WireGuard client and runs the relay beside it.
 
 ```sh
-# 1. Drop your WireGuard client config in place (any *.conf name works).
-#    Start from wg0.conf.example and fill in your peer's values:
 mkdir -p wireguard
-cp wg0.conf.example wireguard/wg0.conf
-$EDITOR wireguard/wg0.conf
-
-# 2. Set MFD_IP in docker-compose.yml to the chartplotter's address as seen
-#    through the tunnel (defaults to 192.168.0.1).
-
-# 3. Build and run:
+cp wg0.conf.example wireguard/wg0.conf   # then fill in your peer's values
+$EDITOR docker-compose.yml               # set MFD_IP, and CLIENT_ID if you want
 docker compose up --build
-
-# 4. Open the relay (secure-context requirement — use localhost, not the LAN IP):
 open http://localhost:8080
 ```
 
-### Use a split-tunnel config
+`MFD_IP` is the chartplotter's address as seen through the tunnel.
 
-The relay only needs to reach the chartplotter — not route all your traffic.
-Scope the peer's `AllowedIPs` to the **MFD's subnet**, and make sure `MFD_IP`
-falls inside it:
+Use a split tunnel: set the peer's `AllowedIPs` to the chartplotter's subnet
+(for example `192.168.0.0/24`), not `0.0.0.0/0`. With a full tunnel the relay's
+port is reachable only from the Docker host. `wireguard/` and `*.conf` are
+git-ignored and kept out of the image; the config is mounted read-only at run
+time.
 
-```ini
-[Peer]
-AllowedIPs = 192.168.0.0/24   # the chartplotter's LAN, NOT 0.0.0.0/0
-```
+## Documentation
 
-Why this matters: `wg-quick` uses policy-based routing. With a full tunnel
-(`0.0.0.0/0`) the only route covering the relay's *replies to your browser* is
-the tunnel's default route, so the relay's `:8080` becomes unreachable from
-other machines on your LAN (it still works from `localhost` on the Docker
-host). A split tunnel adds a route only for the MFD subnet via `wg0` and leaves
-everything else on `eth0`, so the port stays reachable everywhere. This was
-verified against the container: `192.168.0.1` routes via `wg0`, `1.1.1.1` stays
-on `eth0`. See [`wg0.conf.example`](./wg0.conf.example).
+- [docs/reference/](docs/reference/README.md): the remote-control protocol on
+  port 6633 and the video stream.
+- [docs/protocols/](docs/protocols/README.md): other input routes under
+  research.
+- [docs/plans/next-steps.md](docs/plans/next-steps.md): what comes next.
+- [reference-client/](reference-client/README.md): the original Python client.
 
-The `wireguard/` directory and any `*.conf` files are git-ignored and excluded
-from the build context — your keys never end up in the image. The config is
-mounted read-only at `/config/wg_confs/` at runtime. To target a different
-device without rebuilding, override the env var:
+## License
 
-```sh
-MFD_IP=10.0.0.5 docker compose up --build   # or edit docker-compose.yml
-```
-
-## Legacy Python client
-
-The original native macOS remote display + control client lives in
-[`reference-client/`](./reference-client/). It remains the reference for the
-control protocol (`core.py`) and is unaffected by this Deno project.
+This project is MIT licensed; see [LICENSE](LICENSE). packages/rtsp includes code ported from Yellowstone, also under MIT; see [packages/rtsp/LICENSE-yellowstone](packages/rtsp/LICENSE-yellowstone).

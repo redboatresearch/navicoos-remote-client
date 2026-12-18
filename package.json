@@ -1,0 +1,14 @@
+{
+  "name": "nos-mirror",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

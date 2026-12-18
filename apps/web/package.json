@@ -1,0 +1,20 @@
+{
+  "name": "@nos-mirror/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "preact": "11.3.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "2.10.6",
+    "typescript": "catalog:",
+    "vite": "8.4.4",
+    "vitest": "catalog:"
+  }
+}

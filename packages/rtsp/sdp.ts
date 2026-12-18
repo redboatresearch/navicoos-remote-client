@@ -1,8 +1,8 @@
 // SDP parsing -> StreamConfig. Phase B: faithful port of Yellowstone's
 // processConnectionDetails() / RTSPClient DESCRIBE handling via sdp-transform.
 
-import * as transform from "sdp-transform";
 import type { MediaDescription } from "sdp-transform";
+import * as transform from "sdp-transform";
 import type { StreamConfig } from "./types.ts";
 
 /**
@@ -52,9 +52,7 @@ export function parseSdp(sdpBody: string, baseUrl: string): StreamConfig {
   }
 
   const fmtpConfig = transform.parseParams(fmtp.config);
-  const splitSpropParameterSets = fmtpConfig["sprop-parameter-sets"]
-    .toString()
-    .split(",");
+  const splitSpropParameterSets = fmtpConfig["sprop-parameter-sets"].toString().split(",");
   const sps_base64 = splitSpropParameterSets[0];
   const pps_base64 = splitSpropParameterSets[1];
 

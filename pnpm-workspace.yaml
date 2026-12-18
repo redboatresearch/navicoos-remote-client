@@ -1,0 +1,9 @@
+packages:
+  - packages/*
+  - apps/*
+
+# One place for versions shared by more than one package.
+catalog:
+  "@types/node": 26.6.12
+  typescript: 7.0.2
+  vitest: 5.1.2

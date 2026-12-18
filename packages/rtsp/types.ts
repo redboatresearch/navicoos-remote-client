@@ -15,7 +15,7 @@ export interface StreamConfig {
 }
 
 /**
- * WebSocket binary frame layout (Deno -> frontend). Spec §2.2.
+ * WebSocket binary frame layout (relay -> frontend). Spec §2.2.
  *
  *   | Bytes | Field      | Notes                                                      |
  *   |-------|------------|------------------------------------------------------------|

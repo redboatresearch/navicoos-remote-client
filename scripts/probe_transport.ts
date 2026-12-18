@@ -6,8 +6,8 @@
 // profile-level-id needed by sdp.ts (§3.2) are present.
 //
 // Usage:
-//   deno task probe:transport [IP] [PORT] [PATH] [--udp]
-//   deno run --allow-net scripts/probe_transport.ts 192.168.0.1 554 /screenmirror
+//   node scripts/probe_transport.ts [IP] [PORT] [PATH] [--udp]
+//   node scripts/probe_transport.ts 192.168.0.1 554 /screenmirror
 //
 //   --udp   also attempt a UDP SETUP for comparison (reports the device's
 //           Transport response; no datagram socket is actually opened).
@@ -73,7 +73,7 @@ function joinUrl(base: string, rel: string): string {
 }
 
 async function main() {
-  const { ip, port, path, rest } = parseArgs(Deno.args);
+  const { ip, port, path, rest } = parseArgs(process.argv.slice(2));
   const tryUdp = rest.includes("--udp");
   const conn = new RtspConn({ ip, port, path });
 
@@ -109,15 +109,12 @@ async function main() {
   console.log(`  sprop-parameter-sets:   ${facts.hasSprop ? "PRESENT" : "MISSING"}`);
   console.log(`  profile-level-id:       ${facts.hasProfileLevelId ? "PRESENT" : "MISSING"}`);
   if (!facts.hasSprop || !facts.hasProfileLevelId) {
-    console.log(
-      `  >> NOTE: sdp.ts (§3.2) throws when these are missing; the client must`,
-    );
+    console.log(`  >> NOTE: sdp.ts (§3.2) throws when these are missing; the client must`);
     console.log(`     capture SPS/PPS in-band instead. probe_stream.ts checks for that.`);
   }
 
-  const controlUrl = facts.control && facts.control !== "*"
-    ? joinUrl(conn.baseUrl, facts.control)
-    : conn.baseUrl;
+  const controlUrl =
+    facts.control && facts.control !== "*" ? joinUrl(conn.baseUrl, facts.control) : conn.baseUrl;
   console.log(`  resolved control URL:   ${controlUrl}`);
 
   // --- SETUP (TCP interleaved) — the precondition under test ---
@@ -172,7 +169,9 @@ async function main() {
     } finally {
       try {
         await udpConn.send("TEARDOWN", udpConn.baseUrl);
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
       udpConn.close();
     }
   }
@@ -180,7 +179,9 @@ async function main() {
   // --- TEARDOWN ---
   try {
     if (conn.session) await conn.send("TEARDOWN", conn.baseUrl);
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
   conn.close();
 
   // --- verdict ---
@@ -188,7 +189,7 @@ async function main() {
   if (tcpOk && interleaved && playOk) {
     console.log("  ✅ TCP RTP-interleaving is supported. Build the pure-TS path (spec §1-§5).");
     console.log(
-      "     Next: run  deno task probe:stream  to validate the depacketizer assumptions.",
+      "     Next: run  node scripts/probe_stream.ts  to validate the depacketizer assumptions.",
     );
   } else if (tcpOk && playOk) {
     console.log("  ⚠️  SETUP/PLAY succeeded but the Transport header did NOT echo interleaved");
@@ -198,7 +199,7 @@ async function main() {
     console.log("  ⚠️  SETUP succeeded but PLAY did not. Inspect the PLAY response above.");
   } else {
     console.log("  ❌ TCP interleaving was REFUSED (non-200 SETUP). Per spec §0 this is the");
-    console.log("     trigger for the UDP fallback path (Deno.listenDatagram). Re-run with");
+    console.log("     trigger for the UDP fallback path (node:dgram). Re-run with");
     console.log("     --udp to confirm the device accepts a UDP SETUP.");
   }
 }
@@ -206,6 +207,6 @@ async function main() {
 if (import.meta.main) {
   main().catch((e) => {
     console.error("probe failed:", e instanceof Error ? e.message : e);
-    Deno.exit(1);
+    process.exit(1);
   });
 }
