@@ -9,9 +9,8 @@
  *   bytes 1-8   presentation timestamp in microseconds, unsigned 64-bit big-endian
  *   bytes 9-    the access unit in AVCC framing (4-byte length before each NAL unit)
  *
- * The relay owns all key timing: press-to-release delay, hold length and
- * repeat interval. The browser says what the user means and when a finger
- * goes down or comes up.
+ * The browser judges long presses and guards on its own clock and sends their own action
+ * IDs; the relay owns all key timing.
  */
 
 /**
@@ -22,7 +21,7 @@
  * `system_controls`/`power_off`, `goto`/`goto_direct`,
  * `wheelkey`/`wheelkey_alt`, `win_cycle`/`win_maximize`.
  *
- * The autopilot STBY/AUTO key is deliberately not in this list.
+ * STBY/AUTO is left out: it can engage an autopilot.
  */
 export const ACTION_IDS = [
   "page",
@@ -50,6 +49,9 @@ export const ACTION_IDS = [
 
 export type ActionId = (typeof ACTION_IDS)[number];
 
+/** Actions every client confirms with a deliberate press-and-hold, whatever the session says. */
+export const GUARDED_ACTIONS: readonly ActionId[] = ["power_off", "mob_trigger"];
+
 /** How the relay reaches the display: the remote-control TCP port, the NMEA 2000 bus, or a USB keyboard. */
 export type Transport = "tcp6633" | "n2k" | "usb";
 
@@ -57,19 +59,28 @@ export type Transport = "tcp6633" | "n2k" | "usb";
 export type RelayState =
   "connected" | "authorizing" | "video-only" | "reconnecting" | "disconnected";
 
-export type DpadDirection = "up" | "down" | "left" | "right";
+export const DPAD_DIRECTIONS = ["up", "down", "left", "right"] as const;
+export type DpadDirection = (typeof DPAD_DIRECTIONS)[number];
 
 /** Why an action cannot be sent now: no transport carries it, the display says no, or the relay is not connected. */
 export type UnavailableReason =
   "no_transport" | "mfd_locked" | "touch_disabled" | Exclude<RelayState, "connected">;
 
 export type ActionState = {
-  /** The transport the relay uses for this action. */
   readonly via: Transport;
   /** Whether the display listed this action's key in its own button table. Unreported keys may still work. */
   readonly reported: boolean;
-  /** `hold`: the UI must require a deliberate press-and-hold before sending. */
+  /**
+   * `hold`: the UI must require a deliberate press-and-hold before sending. A UI
+   * confirmation, not a security boundary: the relay cannot tell a hold from a script.
+   * Clients guard `GUARDED_ACTIONS` whatever the session says; a session may add guards.
+   */
   readonly guard?: "hold";
+  /**
+   * The relay repeats this action while it is held: send `hold_start`/`hold_end`, not `action`.
+   * A `hold_start` for an action without it is rejected with `not_repeatable`.
+   */
+  readonly repeats?: true;
 } & (
   | { readonly available: true }
   | { readonly available: false; readonly reason: UnavailableReason }
@@ -81,7 +92,7 @@ export interface MfdInfo {
   /** Size of the video and of the touch coordinate space, in display pixels. */
   readonly codedWidth: number;
   readonly codedHeight: number;
-  /** While locked the display accepts only `page`. */
+  /** While locked the display accepts only its lock-bypass keys; each `ActionState` says which. */
   readonly locked: boolean;
   readonly touchDisabled: boolean;
   readonly transports: readonly Transport[];
@@ -108,7 +119,10 @@ export type ActionResultMessage =
       readonly reason: string;
     };
 
-/** Relay to browser. H.264 decoder configuration; sent before the first binary frame. */
+/**
+ * Relay to browser. H.264 decoder configuration; sent before the first binary frame, and again
+ * whenever the stream's parameter sets change.
+ */
 export interface ConfigMessage {
   readonly type: "config";
   /** WebCodecs codec string, e.g. `avc1.64001f`. */
@@ -135,8 +149,9 @@ export interface ActionMessage {
 }
 
 /**
- * Browser to relay. The user started holding a repeating control (`zoom_in`, `zoom_out`, `dpad_move`).
- * The relay repeats until `hold_end`, its own time limit, or the socket closing, whichever comes first.
+ * Browser to relay. The user started holding a control whose `ActionState` has `repeats`.
+ * The browser says start and stop; the relay paces the repeats. It stops at `hold_end`, its
+ * own time limit (which bounds a lost `hold_end`), or the socket closing, whichever is first.
  */
 export interface HoldStartMessage {
   readonly type: "hold_start";

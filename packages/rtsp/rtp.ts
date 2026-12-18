@@ -12,7 +12,6 @@ export interface RTPPacket {
 
   payloadType: number;
 
-  // Additional information added to the Packet
   wallclockTime?: Date;
 }
 

@@ -1,20 +1,8 @@
-// Port of Yellowstone's RTSPClient.
-// Phase B was a mechanical substitution with quirks preserved verbatim;
-// Phase C layered RFC corrections on top (TextDecoder header/payload decoding and
-// anchored resync — see the _onData block). Other Yellowstone behaviors that are
-// not bugs remain faithful and are annotated inline.
-//
-// Substitution table (§1 of plans/yellowstone-incorporation.md):
-//   net.connect / tls.connect  → TcpTransport / TlsTransport (./transport.ts)
-//   dgram.Socket               → UdpReceiver + sendUdpOnce (./transport.ts)
-//   EventEmitter               → EventEmitter shim (./emitter.ts)
-//   Buffer                     → Uint8Array + DataView
-//   url.parse                  → WHATWG new URL()
-//   crypto hash                → generateAuthString (./auth.ts) — async
+// RTSP client ported from Yellowstone (MIT, see LICENSE-yellowstone).
 
+import { EventEmitter } from "node:events";
 import { type AuthOptions, generateAuthString, parseAuthChallenge } from "./auth.ts";
 import { type AccessUnitMeta, H264Depacketizer } from "./depacketizer.ts";
-import { EventEmitter } from "./emitter.ts";
 import { emptyReceiverReport, parseRTCPPacket } from "./rtcp.ts";
 import { generateSSRC, parseRTPPacket } from "./rtp.ts";
 import { parseSdp } from "./sdp.ts";
@@ -28,10 +16,6 @@ import {
 } from "./transport.ts";
 import type { StreamConfig } from "./types.ts";
 
-// ---------------------------------------------------------------------------
-// Constants — preserved from Yellowstone
-// ---------------------------------------------------------------------------
-
 const RTP_AVP = "RTP/AVP";
 const RTP_AVPF = "RTP/AVPF";
 
@@ -40,19 +24,6 @@ const STATUS_UNAUTH = 401;
 
 const WWW_AUTH = "WWW-Authenticate";
 
-// Preserved verbatim from Yellowstone for reference; parsing is delegated to
-// parseAuthChallenge() in auth.ts, so this is unused (prefixed _ to satisfy lint).
-const _WWW_AUTH_REGEX = new RegExp(
-  '([a-zA-Z]+)\\s*=\\s*"?((?<=").*?(?=")|.*?(?=\\s*,?\\s*[a-zA-Z]+\\s*=)|.+[^\\s])',
-  "g",
-);
-
-// ---------------------------------------------------------------------------
-// ReadStates enum — preserved from Yellowstone
-// ---------------------------------------------------------------------------
-
-// A const object rather than an enum so Node can strip the types; same
-// member names and values as the enum.
 const ReadStates = {
   SEARCHING: 0,
   READING_RTSP_HEADER: 1,
@@ -61,10 +32,6 @@ const ReadStates = {
   READING_RAW_PACKET: 4,
 } as const;
 type ReadStates = (typeof ReadStates)[keyof typeof ReadStates];
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 type Connection = "udp" | "tcp";
 
@@ -78,8 +45,6 @@ type Headers = {
   Unsupported?: string;
 };
 
-// Detail mirrors Yellowstone's inner Detail type. Stripped of sdp-transform's
-// MediaDescription (which we do not import here) and Transport type.
 interface Detail {
   codec: string;
   mediaSource: {
@@ -89,7 +54,6 @@ interface Detail {
     payloads?: string | undefined;
     direction?: string;
     control?: string;
-    // rtp entries from sdp-transform
     rtp: Array<{ codec: string; payload: number; rate?: number }>;
     fmtp: Array<{ payload: number; config: string }>;
   };
@@ -103,11 +67,6 @@ interface Detail {
   sr_ntpLSW?: number;
   sr_rtptimestamp?: number;
 }
-
-// ---------------------------------------------------------------------------
-// parseTransport — port of Yellowstone's util.parseTransport
-// Parses the Transport: header into protocol + key=value parameters.
-// ---------------------------------------------------------------------------
 
 function parseTransport(transportHeader: string): {
   protocol: string;
@@ -129,10 +88,6 @@ function parseTransport(transportHeader: string): {
   return { protocol, parameters };
 }
 
-// ---------------------------------------------------------------------------
-// RtspClient — faithful port of Yellowstone's RTSPClient
-// ---------------------------------------------------------------------------
-
 export class RtspClient extends EventEmitter {
   username: string;
   password: string;
@@ -145,40 +100,32 @@ export class RtspClient extends EventEmitter {
   _transport?: StreamTransport;
   _cSeq = 0;
   _unsupportedExtensions?: string[];
-  _authOpions?: AuthOptions; // Phase B: faithful to Yellowstone's typo (_authOpions)
+  _authOptions?: AuthOptions;
   _session?: string;
-  _keepAliveID?: ReturnType<typeof setInterval>; // Phase B: faithful to Yellowstone
+  _keepAliveID?: ReturnType<typeof setInterval>;
   _nextFreeInterleavedChannel = 0;
   _nextFreeUDPPort = 5000;
 
   readState: ReadStates = ReadStates.SEARCHING;
 
-  // Used as a cache for the data stream.
-  // Phase B: faithful to Yellowstone — messageBytes is number[]
   messageBytes: number[] = [];
 
-  // Used for parsing RTSP responses.
   rtspContentLength = 0;
   rtspStatusLine = "";
   rtspHeaders: Headers = {};
 
-  // Used for parsing RTP/RTCP responses.
   rtspPacketLength = 0;
-  // Phase B: faithful to Yellowstone — rtspPacket is Uint8Array (Buffer → Uint8Array)
   rtspPacket: Uint8Array = new Uint8Array(0);
   rtspPacketPointer = 0;
 
   clientSSRC = generateSSRC();
   setupResult: Array<Detail> = [];
 
-  // Depacketizer — wired during connect() for the H264 video channel.
   private _depacketizer?: H264Depacketizer;
 
-  // onAccessUnit callback — the stable public contract.
-  // Registration: set client.onAccessUnit = (nals, meta) => {...} before connect().
+  // Set before connect().
   onAccessUnit?: (nals: Uint8Array[], meta: AccessUnitMeta) => void;
 
-  // Wall-clock NTP base date — preserved from Yellowstone
   ntpBaseDate_ms = new Date("1900/1/1").getTime();
 
   constructor(
@@ -200,17 +147,11 @@ export class RtspClient extends EventEmitter {
       "User-Agent": "yellowstone/3.x",
     };
 
-    // Build _url from parts (WHATWG URL, not url.parse)
     const proto = "rtsp";
     const portStr = port !== 554 ? `:${port}` : "";
     const cleanPath = path.startsWith("/") ? path : `/${path}`;
     this._url = `${proto}://${hostname}${portStr}${cleanPath}`;
   }
-
-  // -------------------------------------------------------------------------
-  // _netConnect — port of Yellowstone's _netConnect.
-  // Sets this._transport, starts the read pump, wires close/error → events.
-  // -------------------------------------------------------------------------
 
   _netConnect(hostname: string, port: number, secure = false): Promise<this> {
     return new Promise((resolve, reject) => {
@@ -227,7 +168,6 @@ export class RtspClient extends EventEmitter {
           this.isConnected = true;
           this._transport = transport;
 
-          // Wire the response listener for REDIRECT / ANNOUNCE
           const responseListener = (responseName: string, headers: Headers) => {
             const name = (responseName as string).split(" ")[0];
 
@@ -241,20 +181,17 @@ export class RtspClient extends EventEmitter {
 
             if (name === "REDIRECT" && headers.Location) {
               this.close();
-              // Phase B: faithful to Yellowstone — reconnect on redirect
               this._reconnect(headers.Location as string);
             }
           };
 
           this.on("response", responseListener as (...args: unknown[]) => void);
 
-          // Start the read pump — feeds _onData state machine
           transport.listen(
             (chunk: Uint8Array) => {
               this._onData(chunk);
             },
             () => {
-              // close callback
               this.emit("close");
               this.close(true);
             },
@@ -273,24 +210,15 @@ export class RtspClient extends EventEmitter {
     });
   }
 
-  // _reconnect is called on REDIRECT — mirrors Yellowstone's this.connect(location)
   private _reconnect(url: string): void {
-    // Fire-and-forget, matching Yellowstone behavior
     this.connect(url).catch((err) => this.emit("error", err));
   }
-
-  // -------------------------------------------------------------------------
-  // connect — port of Yellowstone's connect(url, options)
-  //
-  // Returns StreamConfig (the SDP-derived config) instead of Detail[].
-  // Wire up the H264Depacketizer for the video channel here.
-  // -------------------------------------------------------------------------
 
   async connect(
     url?: string,
     {
       keepAlive = true,
-      connection = "udp" as Connection,
+      connection = "tcp" as Connection,
       secure = false,
     }: { keepAlive?: boolean; connection?: Connection; secure?: boolean } = {},
   ): Promise<StreamConfig> {
@@ -313,27 +241,17 @@ export class RtspClient extends EventEmitter {
       throw new Error("No media headers on DESCRIBE; RTSP server is broken (sanity check)");
     }
 
-    // Parse SDP via our sdp.ts module (mirrors Yellowstone's sdp-transform usage)
     const sdpBody = describeRes.mediaHeaders.join("\n");
     const streamConfig = parseSdp(sdpBody, this._url);
 
-    // Wire the H264Depacketizer using the onAccessUnit callback
     this._depacketizer = new H264Depacketizer((nals, meta) => {
       this.onAccessUnit?.(nals, meta);
-      // Also re-emit as event (faithful to Yellowstone's event-based shape)
       this.emit("accessUnit", nals, meta);
     });
 
-    // -----------------------------------------------------------------------
-    // SETUP — port of Yellowstone's per-media SETUP loop.
-    // We scope to H264 video only (per §1 scope decision in the plan).
-    // -----------------------------------------------------------------------
-
-    // Phase B: faithful to Yellowstone — build Details array for each stream SETUP
+    // SETUP the H.264 video stream only.
     const details: Detail[] = [];
 
-    // Parse the SDP via sdp-transform to get media array (faithful to Yellowstone)
-    // Re-use the raw mediaHeaders we already have
     const { media } = await import("sdp-transform").then((m) => ({
       media: m.parse(describeRes.mediaHeaders!.join("\r\n")).media,
     }));
@@ -348,7 +266,7 @@ export class RtspClient extends EventEmitter {
       let codec = "";
       const mediaSource = media[x] as Detail["mediaSource"];
 
-      // Phase B: faithful to Yellowstone (Wowza does not send direction)
+      // Wowza sends no direction.
       if (mediaSource.direction === undefined) mediaSource.direction = "sendrecv";
 
       if (
@@ -445,7 +363,6 @@ export class RtspClient extends EventEmitter {
       }
 
       if (needSetup) {
-        // Resolve stream URL — faithful to Yellowstone
         let streamurl = "";
         if (mediaSource.control) {
           if (mediaSource.control.toLowerCase().startsWith("rtsp://")) {
@@ -462,7 +379,7 @@ export class RtspClient extends EventEmitter {
         let rtcpReceiver: UdpReceiver | null = null;
 
         if (connection === "udp") {
-          // Phase B: faithful to Yellowstone — even/odd UDP port pair
+          // RTP on an even port, RTCP on the next odd one.
           rtpChannel = this._nextFreeUDPPort;
           rtcpChannel = this._nextFreeUDPPort + 1;
           this._nextFreeUDPPort += 2;
@@ -473,31 +390,25 @@ export class RtspClient extends EventEmitter {
           const rtcpPort = rtcpChannel;
           rtcpReceiver = new UdpReceiver(rtcpPort);
 
-          // Bind both UDP sockets (mirrors Yellowstone's await)
           await rtpReceiver.bind();
           await rtcpReceiver.bind();
 
-          // Wire RTP listener
           rtpReceiver.listen((buf: Uint8Array) => {
             const packet = parseRTPPacket(buf);
 
-            // Wall clock time
             const detail = this.setupResult.find((item) => item.rtpChannel === rtpChannel);
             if (detail !== undefined) packet.wallclockTime = this.GetWallClockTime(packet, detail);
 
             this.emit("data", rtpPort, packet.payload, packet);
 
-            // Feed H264 depacketizer for video channel
             if (codec === "H264" && this._depacketizer) {
               this._depacketizer.processRTPPacket(packet);
             }
           });
 
-          // Wire RTCP listener
           rtcpReceiver.listen((buf: Uint8Array, remoteAddr: NetAddr) => {
             const packet = parseRTCPPacket(buf);
 
-            // Cache Sender Report NTP data
             if (packet.packetType === 200 && packet.senderReport !== undefined) {
               const detail = this.setupResult.find((item) => item.rtcpChannel === rtcpChannel);
               if (detail !== undefined) {
@@ -520,7 +431,6 @@ export class RtspClient extends EventEmitter {
           if (this._session) Object.assign(setupHeader, { Session: this._session });
           setupRes = await this.request("SETUP", setupHeader, streamurl);
         } else if (connection === "tcp") {
-          // Phase B: faithful to Yellowstone — interleaved channels
           rtpChannel = this._nextFreeInterleavedChannel;
           rtcpChannel = this._nextFreeInterleavedChannel + 1;
           this._nextFreeInterleavedChannel += 2;
@@ -557,8 +467,7 @@ export class RtspClient extends EventEmitter {
           );
         }
 
-        // Patch from zoolyka: NAT hole-punch for UDP
-        // Phase B: faithful to Yellowstone — send empty UDP packets to open NAT
+        // Open the NAT path: send an empty packet from each UDP port.
         if (connection === "udp" && transport && rtpReceiver !== null && rtcpReceiver !== null) {
           const serverPorts = (transport.parameters["server_port"] ?? "").split("-");
           await rtpReceiver.send(new Uint8Array(0), hostname, Number(serverPorts[0]));
@@ -583,11 +492,11 @@ export class RtspClient extends EventEmitter {
         };
 
         details.push(detail);
-      } // end if (needSetup)
-    } // end for loop
+      }
+    }
 
     if (keepAlive) {
-      // Phase B: faithful to Yellowstone — 20-second OPTIONS keepalive timer
+      // OPTIONS every 20 s keeps the RTSP session alive.
       this._keepAliveID = setInterval(() => {
         this.request("OPTIONS", { Session: this._session });
       }, 20 * 1000);
@@ -599,11 +508,6 @@ export class RtspClient extends EventEmitter {
 
     return streamConfig;
   }
-
-  // -------------------------------------------------------------------------
-  // request — port of Yellowstone's request()
-  // Now async because generateAuthString is async.
-  // -------------------------------------------------------------------------
 
   async request(
     requestName: string,
@@ -619,7 +523,6 @@ export class RtspClient extends EventEmitter {
     }
 
     const id = ++this._cSeq;
-    // Phase B: faithful to Yellowstone — mutable string concatenation
     let req = `${requestName} ${url} RTSP/1.0\r\nCSeq: ${id}\r\n`;
 
     const headers: Headers = {
@@ -627,10 +530,9 @@ export class RtspClient extends EventEmitter {
       ...headersParam,
     };
 
-    if (this._authOpions) {
-      // Phase B: generateAuthString is async; Yellowstone's was sync.
-      const authString = await generateAuthString(
-        this._authOpions,
+    if (this._authOptions) {
+      const authString = generateAuthString(
+        this._authOptions,
         this.username,
         this.password,
         requestName,
@@ -645,7 +547,6 @@ export class RtspClient extends EventEmitter {
 
     this.emit("log", req, "C->S");
 
-    // Write text request — encode to Uint8Array (Node socket.write(string) → transport.write(Uint8Array))
     const encoded = new TextEncoder().encode(`${req}\r\n`);
     await this._transport.write(encoded);
 
@@ -682,11 +583,8 @@ export class RtspClient extends EventEmitter {
           const authHeader = rHeaders[WWW_AUTH];
 
           if (statusCode === STATUS_UNAUTH && authHeader) {
-            // Phase B: faithful to Yellowstone — parse WWW-Authenticate and retry
-            // Use our auth.ts parseAuthChallenge (which mirrors Yellowstone's inline parsing)
-            this._authOpions = parseAuthChallenge(authHeader as string);
+            this._authOptions = parseAuthChallenge(authHeader as string);
 
-            // Repeat the request — resolve with the retry promise
             resolve(this.request(requestName, headers, url));
             return;
           }
@@ -699,10 +597,6 @@ export class RtspClient extends EventEmitter {
       this.on("response", responseHandler as (...args: unknown[]) => void);
     });
   }
-
-  // -------------------------------------------------------------------------
-  // respond — port of Yellowstone's respond()
-  // -------------------------------------------------------------------------
 
   respond(status: string, headersParam: Headers = {}): void {
     if (!this._transport) {
@@ -725,10 +619,6 @@ export class RtspClient extends EventEmitter {
     this._transport.write(encoded).catch(() => {});
   }
 
-  // -------------------------------------------------------------------------
-  // play / pause — port of Yellowstone's play() / pause()
-  // -------------------------------------------------------------------------
-
   async play(): Promise<void> {
     if (!this.isConnected) throw new Error("Client is not connected.");
     await this.request("PLAY", { Session: this._session });
@@ -738,10 +628,6 @@ export class RtspClient extends EventEmitter {
     if (!this.isConnected) throw new Error("Client is not connected.");
     await this.request("PAUSE", { Session: this._session });
   }
-
-  // -------------------------------------------------------------------------
-  // close — port of Yellowstone's close()
-  // -------------------------------------------------------------------------
 
   async close(isImmediate = false): Promise<void> {
     if (this.closed) return;
@@ -765,29 +651,14 @@ export class RtspClient extends EventEmitter {
     this._cSeq = 0;
   }
 
-  // -------------------------------------------------------------------------
-  // _onData — port of Yellowstone's _onData(data: Buffer)
-  //
-  // ReadStates state machine (ported from Yellowstone).
-  //   - messageBytes is number[] throughout (faithful to Yellowstone)
-  //   - Header/payload text is decoded with TextDecoder (Phase C; replaces
-  //     String.fromCharCode.apply, which overflowed on large SDP bodies)
-  //   - An unexpected byte triggers an anchored resync to the next '$' or
-  //     "RTSP/" frame start (Phase C; replaces the original throw)
-  // -------------------------------------------------------------------------
-
   _onData(data: Uint8Array): void {
     let index = 0;
 
-    // $ (0x24)
     const PACKET_START = 0x24;
-    // R (0x52)
     const RTSP_HEADER_START = 0x52;
-    // \n (10)
     const ENDL = 10;
 
     while (index < data.length) {
-      // read RTP or RTCP packet
       if (this.readState === ReadStates.SEARCHING && data[index] === PACKET_START) {
         this.messageBytes = [data[index]];
         index++;
@@ -800,7 +671,6 @@ export class RtspClient extends EventEmitter {
           this.rtspPacketLength = (this.messageBytes[2] << 8) + this.messageBytes[3];
 
           if (this.rtspPacketLength > 0) {
-            // Phase B: faithful to Yellowstone — Buffer.alloc → new Uint8Array
             this.rtspPacket = new Uint8Array(this.rtspPacketLength);
             this.rtspPacketPointer = 0;
             this.readState = ReadStates.READING_RAW_PACKET;
@@ -823,7 +693,6 @@ export class RtspClient extends EventEmitter {
 
             this.emit("data", packetChannel, packet.payload, packet);
 
-            // Feed H264 depacketizer for the video channel
             if (detail?.isH264 && this._depacketizer) {
               this._depacketizer.processRTPPacket(packet);
             }
@@ -848,27 +717,21 @@ export class RtspClient extends EventEmitter {
           }
           this.readState = ReadStates.SEARCHING;
         }
-
-        // read response data
       } else if (this.readState === ReadStates.SEARCHING && data[index] === RTSP_HEADER_START) {
         this.messageBytes = [data[index]];
         index++;
         this.readState = ReadStates.READING_RTSP_HEADER;
       } else if (this.readState === ReadStates.READING_RTSP_HEADER) {
-        // Ignore \r (13) but keep \n (10)
         if (data[index] !== 13) {
           this.messageBytes.push(data[index]);
         }
         index++;
 
-        // Two consecutive \n → end of RTSP headers
         if (
           this.messageBytes.length >= 2 &&
           this.messageBytes[this.messageBytes.length - 2] === ENDL &&
           this.messageBytes[this.messageBytes.length - 1] === ENDL
         ) {
-          // Phase C: decode header bytes with TextDecoder (avoids the call-stack
-          // blow-up String.fromCharCode.apply hits on large arrays).
           const text = new TextDecoder().decode(Uint8Array.from(this.messageBytes));
           const lines = text.split("\n");
 
@@ -886,27 +749,26 @@ export class RtspClient extends EventEmitter {
               if (key === "Session") {
                 this.rtspHeaders[key] = lineData;
               } else if (key === "WWW-Authenticate") {
-                // Phase B: faithful to Yellowstone — prefer Digest over Basic
+                // Prefer Digest over Basic.
                 if (key in this.rtspHeaders) {
                   console.log("Duplicate WWW-Authenticate keys");
                   if (
                     lineData.startsWith("Digest") &&
                     (this.rtspHeaders[key] as string)?.startsWith("Basic")
                   ) {
-                    this.rtspHeaders[key] = lineData; // Replace Basic with Digest
+                    this.rtspHeaders[key] = lineData;
                   }
                   console.log("Keeping WWW-Authenticate: " + this.rtspHeaders[key]);
                 } else {
                   this.rtspHeaders[key] = lineData;
                 }
               } else {
-                // Store as String or Number type — faithful to Yellowstone
                 this.rtspHeaders[key] = lineData.match(/^[0-9]+$/)
                   ? parseInt(lineData, 10)
                   : lineData;
               }
 
-              // Phase B: faithful to Yellowstone — workaround for buggy cameras (Content-length vs Content-Length)
+              // Some cameras send "Content-length".
               if (key.toLowerCase() === "content-length") {
                 this.rtspContentLength = parseInt(lineData, 10);
               }
@@ -930,26 +792,18 @@ export class RtspClient extends EventEmitter {
         index++;
 
         if (this.messageBytes.length === this.rtspContentLength) {
-          // Phase C: decode payload bytes with TextDecoder (handles large SDP
-          // bodies that overflow String.fromCharCode.apply's argument limit).
           const text = new TextDecoder().decode(Uint8Array.from(this.messageBytes));
           const mediaHeaders = text.split("\n");
 
-          // Phase B: faithful to Yellowstone — log message duplicates body (emit body twice)
-          this.emit("log", text + text, "S->C");
+          this.emit("log", text, "S->C");
 
           this.emit("response", this.rtspStatusLine, this.rtspHeaders, mediaHeaders);
           this.readState = ReadStates.SEARCHING;
         }
       } else {
-        // Phase C: anchored resync instead of throwing on an unexpected byte.
-        // Scan forward to the next plausible frame anchor — either the '$'
-        // interleaved-data marker or the start of an "RTSP/" response line — and
-        // resume parsing there. If no anchor is found in the buffer, drop the
-        // unparseable bytes and wait for more data rather than throwing.
+        // Unexpected byte: resume at the next '$' or "RTSP/"; with neither, drop the chunk.
         const anchor = this._findResyncAnchor(data, index);
         if (anchor === -1) {
-          // No anchor in what we have — discard the rest and resync on next chunk.
           index = data.length;
         } else {
           index = anchor;
@@ -957,20 +811,14 @@ export class RtspClient extends EventEmitter {
         this.readState = ReadStates.SEARCHING;
         this.messageBytes = [];
       }
-    } // end while
+    }
   }
 
-  // -------------------------------------------------------------------------
-  // _findResyncAnchor — scan forward from `from` for the next plausible frame
-  // start: the '$' (0x24) interleaved-data marker, or the start of an "RTSP/"
-  // response line. Returns the index of the anchor, or -1 if none is found.
-  // -------------------------------------------------------------------------
-
+  // Index of the next '$' or "RTSP/" at or after `from`, or -1.
   _findResyncAnchor(data: Uint8Array, from: number): number {
-    // "RTSP/" = 0x52 0x54 0x53 0x50 0x2f
     const RTSP_SIG = [0x52, 0x54, 0x53, 0x50, 0x2f];
     for (let i = from; i < data.length; i++) {
-      if (data[i] === 0x24) return i; // '$' interleaved marker
+      if (data[i] === 0x24) return i;
       if (data[i] === RTSP_SIG[0]) {
         let matched = true;
         for (let j = 1; j < RTSP_SIG.length; j++) {
@@ -991,25 +839,18 @@ export class RtspClient extends EventEmitter {
     return -1;
   }
 
-  // -------------------------------------------------------------------------
-  // _sendInterleavedData — port of Yellowstone's _sendInterleavedData()
-  // Phase B: faithful — Buffer.alloc(4) → new Uint8Array(4), Buffer.concat → manual concat
-  // -------------------------------------------------------------------------
-
   _sendInterleavedData(channel: number, buffer: Uint8Array): void {
     if (!this._transport) return;
 
     const req = `${buffer.length} bytes of interleaved data on channel ${channel}`;
     this.emit("log", req, "C->S");
 
-    // Phase B: faithful to Yellowstone — 4-byte $-frame header
     const header = new Uint8Array(4);
-    header[0] = 0x24; // ascii $
+    header[0] = 0x24;
     header[1] = channel;
     header[2] = (buffer.length >> 8) & 0xff;
     header[3] = (buffer.length >> 0) & 0xff;
 
-    // Phase B: faithful to Yellowstone — Buffer.concat → manual Uint8Array concat
     const data = new Uint8Array(header.length + buffer.length);
     data.set(header, 0);
     data.set(buffer, header.length);
@@ -1017,18 +858,9 @@ export class RtspClient extends EventEmitter {
     this._transport.write(data).catch(() => {});
   }
 
-  // -------------------------------------------------------------------------
-  // _emptyReceiverReport — port of Yellowstone's _emptyReceiverReport()
-  // Delegated to rtcp.ts emptyReceiverReport(clientSSRC).
-  // -------------------------------------------------------------------------
-
   _emptyReceiverReport(): Uint8Array {
     return emptyReceiverReport(this.clientSSRC);
   }
-
-  // -------------------------------------------------------------------------
-  // GetWallClockTime — port of Yellowstone's GetWallClockTime()
-  // -------------------------------------------------------------------------
 
   GetWallClockTime(packet: { timestamp: number }, detail: Detail): Date | undefined {
     if (

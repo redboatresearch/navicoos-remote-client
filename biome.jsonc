@@ -2,13 +2,7 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    "includes": [
-      "**",
-      "!**/*.md",
-      "!reference-client",
-      // Proof-of-concept page the relay serves as-is; replaced by apps/web.
-      "!apps/relay/frontend"
-    ]
+    "includes": ["**", "!**/*.md", "!reference-client"]
   },
   "formatter": { "indentStyle": "space", "lineWidth": 100 },
   "overrides": [

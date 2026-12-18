@@ -67,7 +67,6 @@ test("TcpTransport closed during connect destroys the socket and delivers nothin
     () => events.push("close"),
     () => events.push("error"),
   );
-  // The server sees the client's socket go away.
   await new Promise<void>((resolve) => {
     const wait = () =>
       serverSide ? serverSide.once("close", () => resolve()) : setImmediate(wait);
@@ -78,7 +77,6 @@ test("TcpTransport closed during connect destroys the socket and delivers nothin
 });
 
 test("UdpReceiver stops delivering after onMessage throws, without crashing", async () => {
-  // Find a free port, then bind the receiver to it.
   const probe = dgram.createSocket("udp4");
   probe.bind(0, "127.0.0.1");
   await once(probe, "listening");
