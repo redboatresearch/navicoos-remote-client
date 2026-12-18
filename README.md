@@ -33,10 +33,19 @@ back to the device is handled separately by the legacy Python client (see
 
 ## Running the dev relay
 
-The relay connects to the MFD over RTSP and serves a WebSocket on port 8080.
+The relay connects to the MFD over RTSP and serves a WebSocket on port 8080 (or `LISTEN_PORT`).
 
 ```sh
 deno task start <IP>     # defaults to 192.168.0.1 if omitted
+deno task start <IP> [CLIENT_ID] [RTSP_PORT] [LISTEN_PORT]
+```
+
+The optional arguments default to `00:11:22:33:44:55`, `554` and `8080`. For a
+device whose ports are forwarded to this machine, for example RTSP on 8554, with
+8080 already taken:
+
+```sh
+deno task start 127.0.0.1 00:11:22:33:44:55 8554 8081
 ```
 
 Point a browser (or the embedded webview) at the relay. Note: `VideoDecoder`

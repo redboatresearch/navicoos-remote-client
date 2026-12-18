@@ -14,8 +14,11 @@ const IP = Deno.args[0] ?? "192.168.0.1";
 // Client MAC used for the remotecontrold AUTH handshake. Overridable via the
 // CLIENT_ID env (passed as argv[1] by the s6 run script), like MFD_IP.
 const CLIENT_ID = Deno.args[1] ?? "00:11:22:33:44:55";
-const RTSP_PORT = 554;
+// RTSP port, argv[2]. A real MFD serves 554; a forwarded or simulated one may not.
+const RTSP_PORT = Number(Deno.args[2] ?? 554);
 const STREAM_PATH = "/screenmirror";
+// Port this relay serves the frontend on, argv[3].
+const LISTEN_PORT = Number(Deno.args[3] ?? 8080);
 
 // NAL unit types to drop before building the AVCC access unit. We send only
 // VCL slices (1 non-IDR, 5 IDR) and rely on the out-of-band avcC for the rest:
@@ -77,7 +80,7 @@ async function serveFrontend(filename: string, contentType: string): Promise<Res
   return new Response(body, { headers: { "Content-Type": contentType } });
 }
 
-Deno.serve({ port: 8080 }, (req) => {
+Deno.serve({ port: LISTEN_PORT }, (req) => {
   const url = new URL(req.url);
 
   // --- WebSocket upgrade ---

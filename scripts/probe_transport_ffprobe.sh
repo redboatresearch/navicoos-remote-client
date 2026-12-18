@@ -6,13 +6,14 @@
 # Requires ffprobe (brew install ffmpeg / apt install ffmpeg).
 #
 # Usage:
-#   scripts/probe_transport_ffprobe.sh [IP] [PATH]
+#   scripts/probe_transport_ffprobe.sh [IP] [PATH] [PORT]
 #   scripts/probe_transport_ffprobe.sh 192.168.0.1 /screenmirror
 
 set -u
 IP="${1:-192.168.0.1}"
 RTSP_PATH="${2:-/screenmirror}"
-URL="rtsp://${IP}:554${RTSP_PATH}"
+PORT="${3:-554}"
+URL="rtsp://${IP}:${PORT}${RTSP_PATH}"
 
 if ! command -v ffprobe >/dev/null 2>&1; then
   echo "ffprobe not found. Install ffmpeg (brew install ffmpeg / apt install ffmpeg)." >&2
