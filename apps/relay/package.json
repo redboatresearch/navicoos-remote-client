@@ -1,0 +1,20 @@
+{
+  "name": "@nos-mirror/relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node main.ts",
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@nos-mirror/rtsp": "workspace:*",
+    "ws": "8.23.3"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/ws": "8.18.2",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

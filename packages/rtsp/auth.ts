@@ -1,27 +1,16 @@
-import { crypto } from "@std/crypto";
+import { createHash } from "node:crypto";
 
 // ---------------------------------------------------------------------------
-// Hash helpers — async because Web Crypto (and @std/crypto) is async.
-// @std/crypto is used instead of the Web Crypto built-in because Web Crypto
-// does not support MD5, which is required for RTSP Digest auth.
+// Hash helpers — async to keep the signatures of the Web Crypto version they
+// replace (Web Crypto has no MD5, which RTSP Digest auth requires).
 // ---------------------------------------------------------------------------
-
-function bufToHex(buf: ArrayBuffer): string {
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
 
 export async function getMD5Hash(str: string): Promise<string> {
-  const data = new TextEncoder().encode(str);
-  const buf = await crypto.subtle.digest("MD5", data);
-  return bufToHex(buf);
+  return createHash("md5").update(str, "utf8").digest("hex");
 }
 
 export async function getSHA256Hash(str: string): Promise<string> {
-  const data = new TextEncoder().encode(str);
-  const buf = await crypto.subtle.digest("SHA-256", data);
-  return bufToHex(buf);
+  return createHash("sha256").update(str, "utf8").digest("hex");
 }
 
 // ---------------------------------------------------------------------------
@@ -88,8 +77,7 @@ export function parseAuthChallenge(authHeader: string): AuthOptions {
 /**
  * Generate the value of the Authorization header for an RTSP request.
  *
- * Async because @std/crypto digest is async (MD5 is not available in the
- * built-in Web Crypto API, so we must use @std/crypto which is always async).
+ * Async because the hash helpers above are async.
  *
  * Faithfully reproduces Yellowstone's _generateAuthString logic:
  *   - Basic  → "Basic " + btoa(username:password)

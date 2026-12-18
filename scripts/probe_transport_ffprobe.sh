@@ -47,6 +47,6 @@ Interpretation:
   • Both succeed              -> device supports both; TCP is the right choice for
                                  marine wifi (spec §0).
   • TCP fails, UDP succeeds   -> device is UDP-only; take the §0 UDP fallback
-                                 (Deno.listenDatagram).
+                                 (node:dgram).
   • Both fail                 -> wrong IP/path, auth required, or device offline.
 EOF

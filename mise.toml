@@ -1,0 +1,29 @@
+[tools]
+node = "26.15.0"
+pnpm = "12.29.0"
+# Only for the frozen reference client in reference-client/.
+python = "3.12.16"
+
+[tasks.lint]
+description = "Lint and check formatting with Biome"
+run = "pnpm exec biome check"
+
+[tasks.format]
+description = "Format and apply safe lint fixes (writes files)"
+run = "pnpm exec biome check --write"
+
+[tasks.typecheck]
+description = "Type-check every workspace package"
+run = "pnpm -r --include-workspace-root run typecheck"
+
+[tasks.test]
+description = "Run every package's Vitest suite once"
+run = "pnpm -r run test"
+
+[tasks.check]
+description = "Everything CI runs"
+depends = ["lint", "typecheck", "test"]
+
+[tasks.relay]
+description = "Run the relay: mise run relay <ip> [client-mac] [rtsp-port] [listen-port]"
+run = "node apps/relay/main.ts"

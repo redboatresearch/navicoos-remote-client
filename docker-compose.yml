@@ -1,12 +1,12 @@
 services:
   relay:
     build: .
-    image: navicoos-remote-client
-    container_name: navicoos-relay
+    image: nos-mirror
+    container_name: nos-mirror-relay
     # WireGuard needs to manage interfaces/routes inside the container.
     cap_add:
       - NET_ADMIN
-      - SYS_MODULE   # only used if the host lacks a loaded wireguard module
+      - SYS_MODULE # only used if the host lacks a loaded wireguard module
     sysctls:
       - net.ipv4.conf.all.src_valid_mark=1
     environment:
@@ -23,5 +23,5 @@ services:
       # Needed on hosts where the wireguard kernel module is built-in.
       - /lib/modules:/lib/modules:ro
     ports:
-      - "8080:8080"   # relay HTTP/WebSocket -> open http://localhost:8080
+      - "8080:8080" # relay HTTP/WebSocket -> open http://localhost:8080
     restart: unless-stopped

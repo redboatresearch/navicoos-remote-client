@@ -1,11 +1,10 @@
-/// <reference lib="deno.unstable" />
-// Deno port of Yellowstone's RTSPClient.
-// Phase B was a mechanical Node→Deno substitution with quirks preserved verbatim;
+// Port of Yellowstone's RTSPClient.
+// Phase B was a mechanical substitution with quirks preserved verbatim;
 // Phase C layered RFC corrections on top (TextDecoder header/payload decoding and
 // anchored resync — see the _onData block). Other Yellowstone behaviors that are
 // not bugs remain faithful and are annotated inline.
 //
-// Node→Deno substitution table (§1 of plans/yellowstone-incorporation.md):
+// Substitution table (§1 of plans/yellowstone-incorporation.md):
 //   net.connect / tls.connect  → TcpTransport / TlsTransport (./transport.ts)
 //   dgram.Socket               → UdpReceiver + sendUdpOnce (./transport.ts)
 //   EventEmitter               → EventEmitter shim (./emitter.ts)
@@ -13,19 +12,20 @@
 //   url.parse                  → WHATWG new URL()
 //   crypto hash                → generateAuthString (./auth.ts) — async
 
+import { type AuthOptions, generateAuthString, parseAuthChallenge } from "./auth.ts";
+import { type AccessUnitMeta, H264Depacketizer } from "./depacketizer.ts";
 import { EventEmitter } from "./emitter.ts";
+import { emptyReceiverReport, parseRTCPPacket } from "./rtcp.ts";
+import { generateSSRC, parseRTPPacket } from "./rtp.ts";
+import { parseSdp } from "./sdp.ts";
 import {
-  sendUdpOnce,
+  type NetAddr,
   type StreamTransport,
+  sendUdpOnce,
   TcpTransport,
   TlsTransport,
   UdpReceiver,
 } from "./transport.ts";
-import { generateSSRC, parseRTPPacket } from "./rtp.ts";
-import { emptyReceiverReport, parseRTCPPacket } from "./rtcp.ts";
-import { type AuthOptions, generateAuthString, parseAuthChallenge } from "./auth.ts";
-import { parseSdp } from "./sdp.ts";
-import { type AccessUnitMeta, H264Depacketizer } from "./depacketizer.ts";
 import type { StreamConfig } from "./types.ts";
 
 // ---------------------------------------------------------------------------
@@ -51,13 +51,16 @@ const _WWW_AUTH_REGEX = new RegExp(
 // ReadStates enum — preserved from Yellowstone
 // ---------------------------------------------------------------------------
 
-enum ReadStates {
-  SEARCHING,
-  READING_RTSP_HEADER,
-  READING_RTSP_PAYLOAD,
-  READING_RAW_PACKET_SIZE,
-  READING_RAW_PACKET,
-}
+// A const object rather than an enum so Node can strip the types; same
+// member names and values as the enum.
+const ReadStates = {
+  SEARCHING: 0,
+  READING_RTSP_HEADER: 1,
+  READING_RTSP_PAYLOAD: 2,
+  READING_RAW_PACKET_SIZE: 3,
+  READING_RAW_PACKET: 4,
+} as const;
+type ReadStates = (typeof ReadStates)[keyof typeof ReadStates];
 
 // ---------------------------------------------------------------------------
 // Types
@@ -127,7 +130,7 @@ function parseTransport(transportHeader: string): {
 }
 
 // ---------------------------------------------------------------------------
-// RtspClient — faithful Deno port of Yellowstone's RTSPClient
+// RtspClient — faithful port of Yellowstone's RTSPClient
 // ---------------------------------------------------------------------------
 
 export class RtspClient extends EventEmitter {
@@ -144,7 +147,7 @@ export class RtspClient extends EventEmitter {
   _unsupportedExtensions?: string[];
   _authOpions?: AuthOptions; // Phase B: faithful to Yellowstone's typo (_authOpions)
   _session?: string;
-  _keepAliveID?: number; // Phase B: faithful to Yellowstone (NodeJS.Timeout → number for Deno)
+  _keepAliveID?: ReturnType<typeof setInterval>; // Phase B: faithful to Yellowstone
   _nextFreeInterleavedChannel = 0;
   _nextFreeUDPPort = 5000;
 
@@ -209,11 +212,7 @@ export class RtspClient extends EventEmitter {
   // Sets this._transport, starts the read pump, wires close/error → events.
   // -------------------------------------------------------------------------
 
-  _netConnect(
-    hostname: string,
-    port: number,
-    secure = false,
-  ): Promise<this> {
+  _netConnect(hostname: string, port: number, secure = false): Promise<this> {
     return new Promise((resolve, reject) => {
       const transport: StreamTransport = secure ? new TlsTransport() : new TcpTransport();
 
@@ -311,9 +310,7 @@ export class RtspClient extends EventEmitter {
       Accept: "application/sdp",
     });
     if (!describeRes || !describeRes.mediaHeaders) {
-      throw new Error(
-        "No media headers on DESCRIBE; RTSP server is broken (sanity check)",
-      );
+      throw new Error("No media headers on DESCRIBE; RTSP server is broken (sanity check)");
     }
 
     // Parse SDP via our sdp.ts module (mirrors Yellowstone's sdp-transform usage)
@@ -476,9 +473,9 @@ export class RtspClient extends EventEmitter {
           const rtcpPort = rtcpChannel;
           rtcpReceiver = new UdpReceiver(rtcpPort);
 
-          // Bind both UDP sockets (synchronous in Deno, mirrors Yellowstone's await)
-          rtpReceiver.bind();
-          rtcpReceiver.bind();
+          // Bind both UDP sockets (mirrors Yellowstone's await)
+          await rtpReceiver.bind();
+          await rtcpReceiver.bind();
 
           // Wire RTP listener
           rtpReceiver.listen((buf: Uint8Array) => {
@@ -497,14 +494,12 @@ export class RtspClient extends EventEmitter {
           });
 
           // Wire RTCP listener
-          rtcpReceiver.listen((buf: Uint8Array, remoteAddr: Deno.NetAddr) => {
+          rtcpReceiver.listen((buf: Uint8Array, remoteAddr: NetAddr) => {
             const packet = parseRTCPPacket(buf);
 
             // Cache Sender Report NTP data
             if (packet.packetType === 200 && packet.senderReport !== undefined) {
-              const detail = this.setupResult.find(
-                (item) => item.rtcpChannel === rtcpChannel,
-              );
+              const detail = this.setupResult.find((item) => item.rtcpChannel === rtcpChannel);
               if (detail !== undefined) {
                 detail.sr_ntpMSW = packet.senderReport.ntpTimestampMSW;
                 detail.sr_ntpLSW = packet.senderReport.ntpTimestampLSW;
@@ -515,7 +510,7 @@ export class RtspClient extends EventEmitter {
             this.emit("controlData", rtcpPort, packet);
 
             const receiver_report = emptyReceiverReport(this.clientSSRC);
-            const netAddr = remoteAddr as Deno.NetAddr;
+            const netAddr = remoteAddr as NetAddr;
             sendUdpOnce(netAddr.hostname, netAddr.port, receiver_report).catch(() => {});
           });
 
@@ -548,9 +543,7 @@ export class RtspClient extends EventEmitter {
         const { headers } = setupRes;
 
         if (!headers.Transport) {
-          throw new Error(
-            "No Transport header on SETUP; RTSP server is broken (sanity check)",
-          );
+          throw new Error("No Transport header on SETUP; RTSP server is broken (sanity check)");
         }
 
         const transport = parseTransport(headers.Transport as string);
@@ -566,23 +559,10 @@ export class RtspClient extends EventEmitter {
 
         // Patch from zoolyka: NAT hole-punch for UDP
         // Phase B: faithful to Yellowstone — send empty UDP packets to open NAT
-        if (
-          connection === "udp" &&
-          transport &&
-          rtpReceiver !== null &&
-          rtcpReceiver !== null
-        ) {
+        if (connection === "udp" && transport && rtpReceiver !== null && rtcpReceiver !== null) {
           const serverPorts = (transport.parameters["server_port"] ?? "").split("-");
-          await rtpReceiver.send(
-            new Uint8Array(0),
-            hostname,
-            Number(serverPorts[0]),
-          );
-          await rtcpReceiver.send(
-            new Uint8Array(0),
-            hostname,
-            Number(serverPorts[1]),
-          );
+          await rtpReceiver.send(new Uint8Array(0), hostname, Number(serverPorts[0]));
+          await rtcpReceiver.send(new Uint8Array(0), hostname, Number(serverPorts[1]));
         }
 
         if (headers.Unsupported) {
@@ -608,10 +588,9 @@ export class RtspClient extends EventEmitter {
 
     if (keepAlive) {
       // Phase B: faithful to Yellowstone — 20-second OPTIONS keepalive timer
-      // Deno's setInterval returns a number (not NodeJS.Timeout), matching the field type.
       this._keepAliveID = setInterval(() => {
         this.request("OPTIONS", { Session: this._session });
-      }, 20 * 1000) as unknown as number;
+      }, 20 * 1000);
     }
 
     this.setupResult = details;
@@ -623,7 +602,7 @@ export class RtspClient extends EventEmitter {
 
   // -------------------------------------------------------------------------
   // request — port of Yellowstone's request()
-  // Now async because generateAuthString is async (Deno crypto).
+  // Now async because generateAuthString is async.
   // -------------------------------------------------------------------------
 
   async request(
@@ -649,8 +628,7 @@ export class RtspClient extends EventEmitter {
     };
 
     if (this._authOpions) {
-      // Phase B: generateAuthString is async (Deno crypto); Yellowstone's was sync.
-      // This is the required Node→Deno mechanical swap for crypto.
+      // Phase B: generateAuthString is async; Yellowstone's was sync.
       const authString = await generateAuthString(
         this._authOpions,
         this.username,
@@ -840,9 +818,7 @@ export class RtspClient extends EventEmitter {
             // even number → RTP
             const packet = parseRTPPacket(this.rtspPacket);
 
-            const detail = this.setupResult.find(
-              (item) => item.rtpChannel === packetChannel,
-            );
+            const detail = this.setupResult.find((item) => item.rtpChannel === packetChannel);
             if (detail !== undefined) packet.wallclockTime = this.GetWallClockTime(packet, detail);
 
             this.emit("data", packetChannel, packet.payload, packet);
@@ -857,9 +833,7 @@ export class RtspClient extends EventEmitter {
             const packet = parseRTCPPacket(this.rtspPacket);
 
             if (packet.packetType === 200 && packet.senderReport !== undefined) {
-              const detail = this.setupResult.find(
-                (item) => item.rtcpChannel === packetChannel,
-              );
+              const detail = this.setupResult.find((item) => item.rtcpChannel === packetChannel);
               if (detail !== undefined) {
                 detail.sr_ntpMSW = packet.senderReport.ntpTimestampMSW;
                 detail.sr_ntpLSW = packet.senderReport.ntpTimestampLSW;
@@ -876,10 +850,7 @@ export class RtspClient extends EventEmitter {
         }
 
         // read response data
-      } else if (
-        this.readState === ReadStates.SEARCHING &&
-        data[index] === RTSP_HEADER_START
-      ) {
+      } else if (this.readState === ReadStates.SEARCHING && data[index] === RTSP_HEADER_START) {
         this.messageBytes = [data[index]];
         index++;
         this.readState = ReadStates.READING_RTSP_HEADER;
@@ -965,11 +936,7 @@ export class RtspClient extends EventEmitter {
           const mediaHeaders = text.split("\n");
 
           // Phase B: faithful to Yellowstone — log message duplicates body (emit body twice)
-          this.emit(
-            "log",
-            text + text,
-            "S->C",
-          );
+          this.emit("log", text + text, "S->C");
 
           this.emit("response", this.rtspStatusLine, this.rtspHeaders, mediaHeaders);
           this.readState = ReadStates.SEARCHING;
@@ -1063,10 +1030,7 @@ export class RtspClient extends EventEmitter {
   // GetWallClockTime — port of Yellowstone's GetWallClockTime()
   // -------------------------------------------------------------------------
 
-  GetWallClockTime(
-    packet: { timestamp: number },
-    detail: Detail,
-  ): Date | undefined {
+  GetWallClockTime(packet: { timestamp: number }, detail: Detail): Date | undefined {
     if (
       detail.sr_ntpMSW !== undefined &&
       detail.sr_ntpLSW !== undefined &&
@@ -1078,13 +1042,9 @@ export class RtspClient extends EventEmitter {
       const packetTimestampSecs = packet.timestamp / rate;
       const packetTimestampDeltaSecs = packetTimestampSecs - refTimestampSecs;
       const refTimestamp = new Date(
-        this.ntpBaseDate_ms +
-          detail.sr_ntpMSW * 1000 +
-          (detail.sr_ntpLSW / Math.pow(2, 32)) * 1000,
+        this.ntpBaseDate_ms + detail.sr_ntpMSW * 1000 + (detail.sr_ntpLSW / Math.pow(2, 32)) * 1000,
       );
-      const wallclockTime = new Date(
-        refTimestamp.getTime() + packetTimestampDeltaSecs * 1000,
-      );
+      const wallclockTime = new Date(refTimestamp.getTime() + packetTimestampDeltaSecs * 1000);
       return wallclockTime;
     }
     return undefined;

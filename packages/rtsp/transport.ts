@@ -1,11 +1,8 @@
-/// <reference lib="deno.unstable" />
 // Phase-B faithful port: abstracts the socket operations that RTSPClient
 // performs inline against Node's net.Socket / tls.TLSSocket / dgram.Socket.
 //
-// Substitution table (per §1 of plans/yellowstone-incorporation.md):
-//   net.connect      → Deno.connect       (TcpTransport)
-//   tls.connect      → Deno.connectTls    (TlsTransport)
-//   dgram            → Deno.listenDatagram (UdpReceiver) [requires --unstable-net]
+// Backed by node:net (TcpTransport), node:tls (TlsTransport) and node:dgram
+// (UdpReceiver, sendUdpOnce).
 //
 // RTSPClient uses its TCP/TLS socket for three things:
 //   1. write text (RTSP requests) and binary (interleaved RTP frames)
@@ -17,8 +14,13 @@
 // packet per socket before playback).
 //
 // This file defines a minimal interface for each role and provides concrete
-// Deno-backed implementations. RTSPClient (built in wave B2) will accept these
+// Node-backed implementations. RTSPClient (built in wave B2) will accept these
 // via constructor injection rather than constructing Node sockets inline.
+
+import dgram from "node:dgram";
+import { once } from "node:events";
+import net from "node:net";
+import tls from "node:tls";
 
 // ---------------------------------------------------------------------------
 // Shared callback types
@@ -55,75 +57,102 @@ export interface StreamTransport {
 }
 
 // ---------------------------------------------------------------------------
+// Socket helpers shared by TcpTransport and TlsTransport
+// ---------------------------------------------------------------------------
+
+/**
+ * View a Node Buffer as a plain Uint8Array (zero-copy), so consumers keep
+ * Uint8Array semantics: Buffer#slice returns a view, Uint8Array#slice copies.
+ */
+function asUint8Array(chunk: Buffer): Uint8Array {
+  return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+}
+
+/** Write and resolve once Node has handed the bytes to the OS, like a stream writer. */
+function writeAll(socket: net.Socket, bytes: Uint8Array): Promise<void> {
+  return new Promise((resolve, reject) => {
+    socket.write(bytes, (err) => (err ? reject(err) : resolve()));
+  });
+}
+
+/**
+ * Wire a stream socket's events to the callbacks, as the old read pump did.
+ * Node emits "error" then "close" for a failed socket and "close" alone for
+ * EOF, so this keeps the error-then-close order. Nothing is delivered after
+ * close(). If onData throws, report onError then onClose and stop reading
+ * this connection. Attaching "data" switches the socket to flowing mode;
+ * anything received since connect was buffered until now.
+ */
+function pumpStream(
+  conn: net.Socket,
+  isClosed: () => boolean,
+  onData: DataCallback,
+  onClose: CloseCallback,
+  onError: ErrorCallback,
+): void {
+  let stopped = false;
+  conn.on("data", (chunk: Buffer) => {
+    if (stopped || isClosed()) return;
+    try {
+      onData(asUint8Array(chunk));
+    } catch (err) {
+      stopped = true;
+      conn.pause();
+      onError(err);
+      onClose();
+    }
+  });
+  conn.on("error", (err) => {
+    if (!stopped && !isClosed()) onError(err);
+  });
+  conn.on("close", () => {
+    if (!stopped && !isClosed()) onClose();
+  });
+}
+
+// ---------------------------------------------------------------------------
 // TcpTransport
 // ---------------------------------------------------------------------------
 
 export class TcpTransport implements StreamTransport {
-  private _conn: Deno.TcpConn | null = null;
-  private _writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
+  private _conn: net.Socket | null = null;
   private _closed = false;
 
   /** Connect to host:port. Resolves when the TCP handshake completes. */
   async connect(hostname: string, port: number): Promise<void> {
-    this._conn = await Deno.connect({ hostname, port, transport: "tcp" });
-    this._writer = this._conn.writable.getWriter();
+    const conn = net.connect({ host: hostname, port });
+    // once() rejects if the socket emits "error" before "connect".
+    await once(conn, "connect");
+    this._conn = conn;
+    // close() during connect had no socket to destroy.
+    if (this._closed) conn.destroy();
   }
 
   async write(bytes: Uint8Array): Promise<void> {
-    if (!this._writer) throw new Error("TcpTransport: not connected");
-    // Phase-B: bytes are already Uint8Array (Buffer → Uint8Array per §1 rulebook)
-    await this._writer.write(bytes);
+    if (!this._conn) throw new Error("TcpTransport: not connected");
+    await writeAll(this._conn, bytes);
   }
 
   listen(onData: DataCallback, onClose: CloseCallback, onError: ErrorCallback): void {
     if (!this._conn) throw new Error("TcpTransport: not connected");
-    // Run the read-pump in the background; callers do not await it.
     this._pump(this._conn, onData, onClose, onError);
   }
 
   close(): void {
     if (this._closed) return;
     this._closed = true;
-    try {
-      this._writer?.releaseLock();
-      this._conn?.close();
-    } catch {
-      // Ignore double-close errors — faithful to Node socket.end() behaviour.
-    }
+    // destroy(), not end(): close both directions now, so no further data
+    // events arrive after close(), as with the stream-reader version.
+    this._conn?.destroy();
   }
 
-  private async _pump(
-    conn: Deno.TcpConn,
+  private _pump(
+    conn: net.Socket,
     onData: DataCallback,
     onClose: CloseCallback,
     onError: ErrorCallback,
-  ): Promise<void> {
-    // BYOB read TRANSFERS the supplied buffer's ArrayBuffer to the resolved
-    // chunk — the original ArrayBuffer is left detached and unusable. So we
-    // must reclaim `value.buffer` for the next read rather than reusing the
-    // first buffer (which would detach after read #1, returning a zero-length
-    // view that looks like EOF — the bug that closed the socket mid-handshake).
-    // _onData consumes synchronously, so handing it a view we immediately reuse
-    // is safe and keeps the zero-copy semantics (per §1 rulebook).
-    const reader = conn.readable.getReader({ mode: "byob" });
-    let buffer = new ArrayBuffer(65536);
-    try {
-      while (!this._closed) {
-        const { value, done } = await reader.read(new Uint8Array(buffer));
-        if (done || value === undefined) break; // EOF — remote closed
-        onData(value);
-        buffer = value.buffer; // reclaim the transferred buffer for next read
-      }
-    } catch (err) {
-      if (!this._closed) {
-        onError(err);
-      }
-    } finally {
-      reader.releaseLock();
-      if (!this._closed) {
-        onClose();
-      }
-    }
+  ): void {
+    pumpStream(conn, () => this._closed, onData, onClose, onError);
   }
 }
 
@@ -132,30 +161,25 @@ export class TcpTransport implements StreamTransport {
 // ---------------------------------------------------------------------------
 
 export class TlsTransport implements StreamTransport {
-  private _conn: Deno.TlsConn | null = null;
-  private _writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
+  private _conn: tls.TLSSocket | null = null;
   private _closed = false;
 
   /**
    * Connect to host:port with TLS.
-   * Phase-B note: Yellowstone passes `rejectUnauthorized: false` for rtsps://;
-   * we faithfully mirror that with caCerts omitted and no cert verification.
+   * Phase-B note: Yellowstone passes `rejectUnauthorized: false` for rtsps://.
+   * The certificate is verified against the default root store here, as it
+   * was in the previous runtime (its empty caCerts list only added no roots).
    */
   async connect(hostname: string, port: number): Promise<void> {
-    this._conn = await Deno.connectTls({
-      hostname,
-      port,
-      // Phase-B faithful: Yellowstone sets rejectUnauthorized:false.
-      // Deno equivalent: pass an empty caCerts array so the TLS stack
-      // skips certificate chain validation (self-signed cams work).
-      caCerts: [],
-    });
-    this._writer = this._conn.writable.getWriter();
+    const conn = tls.connect({ host: hostname, port });
+    await once(conn, "secureConnect");
+    this._conn = conn;
+    if (this._closed) conn.destroy();
   }
 
   async write(bytes: Uint8Array): Promise<void> {
-    if (!this._writer) throw new Error("TlsTransport: not connected");
-    await this._writer.write(bytes);
+    if (!this._conn) throw new Error("TlsTransport: not connected");
+    await writeAll(this._conn, bytes);
   }
 
   listen(onData: DataCallback, onClose: CloseCallback, onError: ErrorCallback): void {
@@ -166,41 +190,16 @@ export class TlsTransport implements StreamTransport {
   close(): void {
     if (this._closed) return;
     this._closed = true;
-    try {
-      this._writer?.releaseLock();
-      this._conn?.close();
-    } catch {
-      // Ignore.
-    }
+    this._conn?.destroy();
   }
 
-  private async _pump(
-    conn: Deno.TlsConn,
+  private _pump(
+    conn: tls.TLSSocket,
     onData: DataCallback,
     onClose: CloseCallback,
     onError: ErrorCallback,
-  ): Promise<void> {
-    // BYOB read transfers the supplied buffer; reclaim value.buffer each
-    // iteration (see TcpTransport._pump for the full rationale).
-    const reader = conn.readable.getReader({ mode: "byob" });
-    let buffer = new ArrayBuffer(65536);
-    try {
-      while (!this._closed) {
-        const { value, done } = await reader.read(new Uint8Array(buffer));
-        if (done || value === undefined) break;
-        onData(value);
-        buffer = value.buffer; // reclaim the transferred buffer for next read
-      }
-    } catch (err) {
-      if (!this._closed) {
-        onError(err);
-      }
-    } finally {
-      reader.releaseLock();
-      if (!this._closed) {
-        onClose();
-      }
-    }
+  ): void {
+    pumpStream(conn, () => this._closed, onData, onClose, onError);
   }
 }
 
@@ -208,20 +207,23 @@ export class TlsTransport implements StreamTransport {
 // UdpReceiver — one-way receive + one-shot send (for hole-punch)
 // ---------------------------------------------------------------------------
 
+/** Address of a datagram's sender. */
+export interface NetAddr {
+  transport: "udp";
+  hostname: string;
+  port: number;
+}
+
 /** Callback invoked for each arriving UDP datagram. */
-export type DatagramCallback = (
-  data: Uint8Array,
-  remoteAddr: Deno.NetAddr,
-) => void;
+export type DatagramCallback = (data: Uint8Array, remoteAddr: NetAddr) => void;
 
 /**
- * Wraps a single Deno.DatagramConn bound to a local UDP port.
+ * Wraps a single dgram.Socket bound to a local UDP port.
  * Mirrors Yellowstone's dgram.Socket: bind to a port, receive messages,
  * and optionally send a single packet (NAT hole-punch).
- * Requires --unstable-net at runtime.
  */
 export class UdpReceiver {
-  private _socket: Deno.DatagramConn | null = null;
+  private _socket: dgram.Socket | null = null;
   private _closed = false;
   private _port: number;
 
@@ -235,20 +237,21 @@ export class UdpReceiver {
 
   /**
    * Bind the UDP socket to `this._port` on all interfaces.
-   * Phase-B note: Yellowstone awaits a Promise wrapping dgram.bind callback.
-   * Deno.listenDatagram is synchronous — no async needed.
+   * Phase-B note: Yellowstone awaits a Promise wrapping dgram.bind callback;
+   * so does this. Rejects on a bind error such as EADDRINUSE.
    */
-  bind(): void {
-    this._socket = Deno.listenDatagram({
-      port: this._port,
-      transport: "udp",
-      hostname: "0.0.0.0",
-    });
+  async bind(): Promise<void> {
+    const socket = dgram.createSocket("udp4");
+    socket.bind(this._port, "0.0.0.0");
+    await once(socket, "listening");
+    // Errors after bind are dropped, as the receive loop did before.
+    socket.on("error", () => {});
+    this._socket = socket;
   }
 
   /**
-   * Start pumping received datagrams into `onMessage`.
-   * Non-blocking — the pump runs as an unawaited async task.
+   * Start delivering received datagrams to `onMessage`.
+   * Non-blocking — messages arrive as socket events.
    */
   listen(onMessage: DatagramCallback): void {
     if (!this._socket) throw new Error("UdpReceiver: not bound");
@@ -262,7 +265,7 @@ export class UdpReceiver {
    */
   async send(data: Uint8Array, host: string, port: number): Promise<void> {
     if (!this._socket) throw new Error("UdpReceiver: not bound");
-    await this._socket.send(data, { transport: "udp", hostname: host, port });
+    await sendDatagram(this._socket, data, host, port);
   }
 
   close(): void {
@@ -275,19 +278,33 @@ export class UdpReceiver {
     }
   }
 
-  private async _pump(
-    socket: Deno.DatagramConn,
-    onMessage: DatagramCallback,
-  ): Promise<void> {
-    try {
-      for await (const [data, addr] of socket) {
-        if (this._closed) break;
-        onMessage(data, addr as Deno.NetAddr);
+  private _pump(socket: dgram.Socket, onMessage: DatagramCallback): void {
+    const handler = (msg: Buffer, rinfo: dgram.RemoteInfo): void => {
+      if (this._closed) return;
+      try {
+        onMessage(asUint8Array(msg), {
+          transport: "udp",
+          hostname: rinfo.address,
+          port: rinfo.port,
+        });
+      } catch {
+        // The old receive loop ended on a throw; stop delivering likewise.
+        socket.off("message", handler);
       }
-    } catch {
-      // Socket closed — normal shutdown path.
-    }
+    };
+    socket.on("message", handler);
   }
+}
+
+function sendDatagram(
+  socket: dgram.Socket,
+  data: Uint8Array,
+  host: string,
+  port: number,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    socket.send(data, port, host, (err) => (err ? reject(err) : resolve()));
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -298,21 +315,14 @@ export class UdpReceiver {
 /**
  * Send a single UDP datagram and discard the socket.
  * Phase-B faithful port of RTSPClient._sendUDPData.
- * Requires --unstable-net at runtime.
  */
-export async function sendUdpOnce(
-  host: string,
-  port: number,
-  data: Uint8Array,
-): Promise<void> {
+export async function sendUdpOnce(host: string, port: number, data: Uint8Array): Promise<void> {
   // Bind to port 0 to let the OS assign an ephemeral source port.
-  const sock = Deno.listenDatagram({
-    port: 0,
-    transport: "udp",
-    hostname: "0.0.0.0",
-  });
+  const sock = dgram.createSocket("udp4");
+  sock.bind(0, "0.0.0.0");
   try {
-    await sock.send(data, { transport: "udp", hostname: host, port });
+    await once(sock, "listening");
+    await sendDatagram(sock, data, host, port);
   } finally {
     sock.close();
   }

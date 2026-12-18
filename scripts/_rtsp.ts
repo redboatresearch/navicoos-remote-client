@@ -6,6 +6,10 @@
 // implementation under test. The RTP parsing here mirrors spec §3.1 exactly, so
 // running the probes also doubles as a sanity check on that logic.
 
+import { once } from "node:events";
+import net from "node:net";
+import { Duplex } from "node:stream";
+
 const CRLF2 = new Uint8Array([0x0d, 0x0a, 0x0d, 0x0a]);
 
 export interface ProbeTarget {
@@ -55,7 +59,7 @@ function append(a: Uint8Array, b: Uint8Array): Uint8Array {
  * dropping bytes at the boundary (the exact concern called out in spec §3.4).
  */
 export class RtspConn {
-  private conn!: Deno.TcpConn;
+  private conn!: net.Socket;
   private reader!: ReadableStreamDefaultReader<Uint8Array>;
   private writer!: WritableStreamDefaultWriter<Uint8Array>;
   buf: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
@@ -64,16 +68,23 @@ export class RtspConn {
   private readonly enc = new TextEncoder();
   private readonly dec = new TextDecoder();
 
-  constructor(private readonly target: ProbeTarget) {}
+  private readonly target: ProbeTarget;
+
+  constructor(target: ProbeTarget) {
+    this.target = target;
+  }
 
   get baseUrl(): string {
     return `rtsp://${this.target.ip}:${this.target.port}${this.target.path}`;
   }
 
   async connect(): Promise<void> {
-    this.conn = await Deno.connect({ hostname: this.target.ip, port: this.target.port });
-    this.reader = this.conn.readable.getReader();
-    this.writer = this.conn.writable.getWriter();
+    this.conn = net.connect({ host: this.target.ip, port: this.target.port });
+    await once(this.conn, "connect");
+    // Web streams over the socket, so the reader/writer code is unchanged.
+    const { readable, writable } = Duplex.toWeb(this.conn);
+    this.reader = readable.getReader();
+    this.writer = writable.getWriter();
   }
 
   async fill(): Promise<boolean> {
@@ -83,11 +94,7 @@ export class RtspConn {
     return true;
   }
 
-  async send(
-    method: string,
-    url: string,
-    extra: Record<string, string> = {},
-  ): Promise<string> {
+  async send(method: string, url: string, extra: Record<string, string> = {}): Promise<string> {
     let req = `${method} ${url} RTSP/1.0\r\nCSeq: ${this.cseq++}\r\n`;
     if (this.session) req += `Session: ${this.session}\r\n`;
     for (const [k, v] of Object.entries(extra)) req += `${k}: ${v}\r\n`;
@@ -118,7 +125,7 @@ export class RtspConn {
           return { status, reason, headers, body };
         }
       }
-      if (!await this.fill()) throw new Error("connection closed during handshake");
+      if (!(await this.fill())) throw new Error("connection closed during handshake");
     }
   }
 
@@ -128,8 +135,10 @@ export class RtspConn {
 
   close(): void {
     try {
-      this.conn?.close();
-    } catch { /* ignore */ }
+      this.conn?.destroy();
+    } catch {
+      /* ignore */
+    }
   }
 }
 

@@ -128,12 +128,17 @@ export class ControlClient {
   /** Display lock state from LOCK STATUS (0x0006); touches are ignored while locked. */
   locked = false;
 
-  constructor(
-    private readonly host: string,
-    private readonly mac: string,
-    private readonly clientName = "iPad",
-    private readonly port = REMOTECONTROLD_PORT,
-  ) {}
+  private readonly host: string;
+  private readonly mac: string;
+  private readonly clientName: string;
+  private readonly port: number;
+
+  constructor(host: string, mac: string, clientName = "iPad", port = REMOTECONTROLD_PORT) {
+    this.host = host;
+    this.mac = mac;
+    this.clientName = clientName;
+    this.port = port;
+  }
 
   /** Connect + run PING/AUTH handshake. Resolves once the device is ready for events. */
   async connect(): Promise<void> {

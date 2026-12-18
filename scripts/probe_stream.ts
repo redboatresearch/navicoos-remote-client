@@ -15,8 +15,8 @@
 //   • RTP sequence gaps (should be zero over TCP) and rough frame rate
 //
 // Usage:
-//   deno task probe:stream [IP] [PORT] [PATH] [--secs=8]
-//   deno run --allow-net scripts/probe_stream.ts 192.168.0.1 554 /screenmirror --secs=10
+//   node scripts/probe_stream.ts [IP] [PORT] [PATH] [--secs=8]
+//   node scripts/probe_stream.ts 192.168.0.1 554 /screenmirror --secs=10
 
 import { hex, nalTypeName, parseArgs, parseRtp, RtspConn } from "./_rtsp.ts";
 
@@ -76,7 +76,8 @@ function handlePayload(payload: Uint8Array, s: Stats) {
   if (type >= 1 && type <= 23) {
     s.packetizationCounts.single++;
     inspectNal(payload, s);
-  } else if (type === 24) { // STAP-A
+  } else if (type === 24) {
+    // STAP-A
     s.packetizationCounts.stapA++;
     let off = 1;
     while (off + 2 <= payload.length) {
@@ -86,7 +87,8 @@ function handlePayload(payload: Uint8Array, s: Stats) {
       inspectNal(payload.subarray(off, off + size), s);
       off += size;
     }
-  } else if (type === 28) { // FU-A
+  } else if (type === 28) {
+    // FU-A
     s.packetizationCounts.fuA++;
     const fuHeader = payload[1];
     const start = (fuHeader & 0x80) !== 0;
@@ -113,7 +115,7 @@ function pct(n: number, total: number): string {
 }
 
 async function main() {
-  const { ip, port, path, rest } = parseArgs(Deno.args);
+  const { ip, port, path, rest } = parseArgs(process.argv.slice(2));
   const secsArg = rest.find((a) => a.startsWith("--secs="));
   const durationMs = (secsArg ? Number(secsArg.split("=")[1]) : 8) * 1000;
 
@@ -175,16 +177,16 @@ async function main() {
     return -1;
   };
 
-  loop:
-  while (Date.now() < deadline) {
+  loop: while (Date.now() < deadline) {
     while (conn.buf.length < 4) {
       if (Date.now() >= deadline) break loop;
-      if (!await conn.fill()) break loop;
+      if (!(await conn.fill())) break loop;
     }
-    if (conn.buf[0] !== 0x24) { // not a '$' frame — tolerate stray RTSP text
+    if (conn.buf[0] !== 0x24) {
+      // not a '$' frame — tolerate stray RTSP text
       const nl = indexOfCrlf(conn.buf);
       if (nl === -1) {
-        if (!await conn.fill()) break;
+        if (!(await conn.fill())) break;
         continue;
       }
       conn.buf = conn.buf.slice(nl + 2);
@@ -193,7 +195,7 @@ async function main() {
     const channel = conn.buf[1];
     const len = (conn.buf[2] << 8) | conn.buf[3];
     while (conn.buf.length < 4 + len) {
-      if (!await conn.fill()) break loop;
+      if (!(await conn.fill())) break loop;
     }
     const packet = conn.buf.subarray(4, 4 + len);
     s.interleavedFrames++;
@@ -233,7 +235,9 @@ async function main() {
 
   try {
     if (conn.session) await conn.send("TEARDOWN", conn.baseUrl);
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
   conn.close();
 
   // --- report ---
@@ -282,7 +286,8 @@ async function main() {
   } else if (aus > 0 && Math.abs(s.markerSet - aus) <= Math.max(2, aus * 0.1)) {
     markerVerdict = "✅ marker count ≈ AU count — marker bit looks RELIABLE.";
   } else {
-    markerVerdict = `⚠️  marker set on ${pct(s.markerSet, aus)} of AUs — partially reliable; ` +
+    markerVerdict =
+      `⚠️  marker set on ${pct(s.markerSet, aus)} of AUs — partially reliable; ` +
       "keep the timestamp fallback.";
   }
   line(`  >> ${markerVerdict}`);
@@ -303,13 +308,17 @@ async function main() {
     line("  ❌ No RTP video arrived. Either interleaving isn't really working or the");
     line("     device needs RTCP/keepalive before it sends media. Check probe:transport.");
   } else {
-    line(`  • Depacketizer must handle: ${
-      [
-        s.packetizationCounts.single ? "single-NAL" : "",
-        s.packetizationCounts.stapA ? "STAP-A" : "",
-        s.packetizationCounts.fuA ? "FU-A" : "",
-      ].filter(Boolean).join(", ") || "(nothing?)"
-    }`);
+    line(
+      `  • Depacketizer must handle: ${
+        [
+          s.packetizationCounts.single ? "single-NAL" : "",
+          s.packetizationCounts.stapA ? "STAP-A" : "",
+          s.packetizationCounts.fuA ? "FU-A" : "",
+        ]
+          .filter(Boolean)
+          .join(", ") || "(nothing?)"
+      }`,
+    );
     line(
       `  • Parameter sets are ${
         s.inbandSps || s.inbandPps ? "ALSO sent in-band" : "NOT sent in-band"
@@ -339,6 +348,6 @@ async function main() {
 if (import.meta.main) {
   main().catch((e) => {
     console.error("probe failed:", e instanceof Error ? e.message : e);
-    Deno.exit(1);
+    process.exit(1);
   });
 }

@@ -1,0 +1,47 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "includes": [
+      "**",
+      "!**/*.md",
+      "!reference-client",
+      // Proof-of-concept page the relay serves as-is; replaced by apps/web.
+      "!apps/relay/frontend"
+    ]
+  },
+  "formatter": { "indentStyle": "space", "lineWidth": 100 },
+  "overrides": [
+    {
+      // Code ported from Deno with its quirks kept on purpose. These rules
+      // would each mean rewriting ported logic; turn them back on as it is
+      // reworked.
+      "includes": ["packages/rtsp/**", "scripts/**"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "useLiteralKeys": "off",
+            "useOptionalChain": "off",
+            "useRegexLiterals": "off",
+            "useSimpleNumberKeys": "off"
+          },
+          "correctness": {
+            "noUnusedPrivateClassMembers": "off",
+            "noUnusedVariables": "off",
+            "useParseIntRadix": "off"
+          },
+          "style": {
+            "noNonNullAssertion": "off",
+            "useExponentiationOperator": "off",
+            "useTemplate": "off"
+          },
+          "suspicious": {
+            "noConfusingVoidType": "off",
+            "noDoubleEquals": "off",
+            "noImplicitAnyLet": "off"
+          }
+        }
+      }
+    }
+  ]
+}
