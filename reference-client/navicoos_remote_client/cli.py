@@ -26,8 +26,8 @@ from .macos import get_backing_scale, setup_global_key_monitor
 def main():
     parser = argparse.ArgumentParser(description='Remote display for B&G Vulcan/Zeus MFD')
     parser.add_argument('IP', type=str, help='IP adress of Zeus/Vulcan MFD')
-    parser.add_argument('-c', '--remotecontrold-port', default=6633, help='remotecontrold port number (6633)')
-    parser.add_argument('-r', '--rtsp-port', default=554, help='rtsp port number (554)')
+    parser.add_argument('-c', '--remotecontrold-port', type=int, default=6633, help='remotecontrold port number (6633)')
+    parser.add_argument('-r', '--rtsp-port', type=int, default=554, help='rtsp port number (554)')
     parser.add_argument('-d', '--debug', action='store_true', help='debug mode')
     parser.add_argument('--client-id', type=str, default='00:11:22:33:44:55', help='Client MAC address for auth (e.g. 00:11:22:33:44:55)')
     args = vars(parser.parse_args())
