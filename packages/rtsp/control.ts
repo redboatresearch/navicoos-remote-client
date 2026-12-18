@@ -1,34 +1,8 @@
-// remotecontrold client — drives touch + button input on the B&G/Navico MFD.
-//
-// Faithful port of the control path in reference-client/navicoos_remote_client
-// (core.py + cli.py). Speaks the device's TCP protocol on port 6633 over the
-// same WireGuard tunnel the RTSP video uses, reusing TcpTransport.
-//
-// Wire format (all big-endian):
-//   Every packet is [uint16 payload-length][payload]; the length excludes itself.
-//   PING is the one exception that is hand-built with its length already inline.
-//
-// Handshake (must complete before sending events):
-//   1. PING        -> 00 06 00 01 <u32 ping id>  (any id; the device echoes it)
-//   2. PING REPLY  <- device info + key table + resolution
-//   3. AUTH        -> opcode 0x0003 + 6-byte client id + 32-byte client name
-//   4. LOCK STATUS <- opcode 0x0006, only if the display is locked (may also
-//                     arrive at any later time)
-//   5. AUTH RESULT <- opcode 0x0004 + client id + u8 result (1 = authorised).
-//                     Arrives only after someone taps Allow on the MFD if the
-//                     client id is not remembered.
-//
-// Events:
-//   TOUCH  opcode 0x1001: timestamp(u32) x(u16) y(u16) event_type(u8) count(u8)
-//          event_type 0=down 1=move 2=up; x/y framebuffer pixels.
-//   KEY    opcode 0x1003: keycode(u32) value(u32). keycode is a Linux KEY_*
-//          code; value 1 = press, 0 = release. Holding = delaying the release.
-//
-// Full reference: docs/reference/ (messages.md, key-codes.md).
+// Client for the display's remote-control port, TCP 6633. Wire format: docs/reference/messages.md.
 
 import { TcpTransport } from "./transport.ts";
 
-const REMOTECONTROLD_PORT = 6633;
+const CONTROL_PORT = 6633;
 
 const OP_PING = 0x0001;
 const OP_AUTH = 0x0003;
@@ -37,7 +11,6 @@ const OP_LOCK_STATUS = 0x0006;
 const OP_TOUCH = 0x1001;
 const OP_KEY = 0x1003;
 
-/** Ping id sent by the original iPad client. Any value works; the MFD echoes it. */
 const PING_MAGIC = 0x4403d7c3;
 
 /** Hand-built PING: length(6) opcode(1) ping id (any value; echoed back). */
@@ -47,15 +20,10 @@ const PING_PACKET = (() => {
   dv.setUint16(0, 6, false);
   dv.setUint16(2, OP_PING, false);
   dv.setUint32(4, PING_MAGIC, false);
-  return b; // 00 06 00 01 44 03 d7 c3
+  return b;
 })();
 
-/**
- * Navico button index (1-12) -> label and the Linux key code every shipped
- * config uses for it. See docs/reference/key-codes.md. The device reports
- * only the subset its bezel has, but it injects any of these when the display
- * is unlocked.
- */
+/** Navico button index (1-12) -> label and default Linux key code (docs/reference/key-codes.md). */
 const BUTTON_MAP: Record<number, { label: string; keycode: number }> = {
   0x01: { label: "Page", keycode: 25 }, // KEY_P
   0x02: { label: "Menu", keycode: 50 }, // KEY_M
@@ -72,9 +40,7 @@ const BUTTON_MAP: Record<number, { label: string; keycode: number }> = {
 };
 
 export interface DeviceButton {
-  /** Navico button index (1-12). */
   index: number;
-  /** Human-readable function label, e.g. "Menu". */
   label: string;
   /** Linux key code to send: from the PING reply if reported, else the default. */
   keycode: number;
@@ -83,9 +49,7 @@ export interface DeviceButton {
 }
 
 export interface DeviceInfo {
-  /** Model string from the PING reply (e.g. the --model passed at boot). */
   model: string;
-  /** User-set network friendly name. */
   friendlyName: string;
   version: string;
   /** PING reply flags: bit 0 = remote auth disabled, bit 1 = touch disabled. */
@@ -105,17 +69,14 @@ export class ControlClient {
   private _transport = new TcpTransport();
   private _connected = false;
 
-  /** Reassembly buffer for the length-prefixed inbound stream. */
   private _rx = new Uint8Array(0);
   /** Queue of complete frame payloads (bytes after the 2-byte length prefix). */
   private _frames: Uint8Array[] = [];
-  /** Pending reader waiting for the next frame. */
   private _waiter: ((frame: Uint8Array) => void) | null = null;
   private _waitReject: ((err: unknown) => void) | null = null;
 
   /** label -> keycode, populated by the PING reply. */
   readonly keycodes = new Map<string, number>();
-  /** Ordered button list for the UI. */
   buttons: DeviceButton[] = [];
   info: DeviceInfo = {
     model: "",
@@ -127,13 +88,26 @@ export class ControlClient {
   };
   /** Display lock state from LOCK STATUS (0x0006); touches are ignored while locked. */
   locked = false;
+  /** Button indices that still work while locked, from LOCK STATUS. */
+  lockBypass: number[] = [];
+
+  /** Touch is turned off on the display (PING flags bit 1). */
+  get touchDisabled(): boolean {
+    return (this.info.flags & 0b10) !== 0;
+  }
+
+  /** Called after the PING reply is parsed and whenever LOCK STATUS changes the lock state. */
+  onChange: (() => void) | null = null;
+  /** Called once when the connection closes or fails after `connect()` started. */
+  onClose: ((err: unknown) => void) | null = null;
+  private _closed = false;
 
   private readonly host: string;
   private readonly mac: string;
   private readonly clientName: string;
   private readonly port: number;
 
-  constructor(host: string, mac: string, clientName = "iPad", port = REMOTECONTROLD_PORT) {
+  constructor(host: string, mac: string, clientName = "iPad", port = CONTROL_PORT) {
     this.host = host;
     this.mac = mac;
     this.clientName = clientName;
@@ -150,12 +124,12 @@ export class ControlClient {
     );
     this._connected = true;
 
-    // 1. PING -> 2. PING REPLY
     await this._transport.write(PING_PACKET);
     const reply = await this._readFrame();
     this._parsePingReply(reply);
+    this.onChange?.();
 
-    // 3. AUTH -> 4. AUTH RESULT (LOCK STATUS frames are consumed in _deliver)
+    // LOCK STATUS frames are consumed in _deliver.
     await this._transport.write(this._buildAuthPacket());
     const ack = await this._readFrame();
     const opcode = (ack[0] << 8) | ack[1];
@@ -177,11 +151,10 @@ export class ControlClient {
     dv.setUint16(6, x & 0xffff, false);
     dv.setUint16(8, y & 0xffff, false);
     dv.setUint8(10, event);
-    dv.setUint8(11, 1); // touch_count
+    dv.setUint8(11, 1);
     return this._send(payload);
   }
 
-  /** Send a single key event (press=1, release=0). */
   sendKey(keycode: number, press: 0 | 1): Promise<void> {
     const payload = new Uint8Array(10);
     const dv = new DataView(payload.buffer);
@@ -191,7 +164,6 @@ export class ControlClient {
     return this._send(payload);
   }
 
-  /** Press a button by its function label (sends press then release). */
   async pressButton(label: string): Promise<void> {
     const keycode = this._keycodeFor(label);
     await this.sendKey(keycode, 1);
@@ -203,7 +175,6 @@ export class ControlClient {
     return this.sendKey(this._keycodeFor(label), 1);
   }
 
-  /** Key up by label. */
   buttonUp(label: string): Promise<void> {
     return this.sendKey(this._keycodeFor(label), 0);
   }
@@ -214,14 +185,17 @@ export class ControlClient {
     return keycode;
   }
 
+  /** The button with this Navico index (1-12), reported or not. */
+  buttonByIndex(index: number): DeviceButton | undefined {
+    return this.buttons.find((b) => b.index === index);
+  }
+
   close(): void {
     this._connected = false;
+    this._closed = true;
     this._transport.close();
   }
 
-  // --- internals ----------------------------------------------------------
-
-  /** Length-prefix a payload and write it. */
   private _send(payload: Uint8Array): Promise<void> {
     const frame = new Uint8Array(2 + payload.length);
     new DataView(frame.buffer).setUint16(0, payload.length, false);
@@ -229,7 +203,7 @@ export class ControlClient {
     return this._transport.write(frame);
   }
 
-  /** Monotonic millisecond timestamp, wrapped to uint32 (mirrors int(monotonic*1000)). */
+  /** Monotonic milliseconds, wrapped to uint32. */
   private _timestamp(): number {
     return Math.round(performance.now()) >>> 0;
   }
@@ -247,7 +221,6 @@ export class ControlClient {
     return this._frame(payload);
   }
 
-  /** Length-prefix without writing (for packets we build whole). */
   private _frame(payload: Uint8Array): Uint8Array {
     const out = new Uint8Array(2 + payload.length);
     new DataView(out.buffer).setUint16(0, payload.length, false);
@@ -305,22 +278,27 @@ export class ControlClient {
 
   /** LOCK STATUS: opcode(2) locked(u8) count(u32) count x u32 bypass button index. */
   private _parseLockStatus(frame: Uint8Array): void {
-    if (frame.length >= 3) this.locked = frame[2] !== 0;
+    if (frame.length < 3) return;
+    this.locked = frame[2] !== 0;
+    const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+    const count = frame.length >= 7 ? dv.getUint32(3, false) : 0;
+    const bypass: number[] = [];
+    for (let i = 0; i < count && 7 + i * 4 + 4 <= frame.length; i++) {
+      bypass.push(dv.getUint32(7 + i * 4, false));
+    }
+    this.lockBypass = bypass;
+    this.onChange?.();
   }
 
-  // --- framed read pump ---------------------------------------------------
-
   private _onData(chunk: Uint8Array): void {
-    // Append to the reassembly buffer.
     const merged = new Uint8Array(this._rx.length + chunk.length);
     merged.set(this._rx, 0);
     merged.set(chunk, this._rx.length);
     this._rx = merged;
 
-    // Extract every complete [uint16 len][payload] frame.
     while (this._rx.length >= 2) {
       const len = (this._rx[0] << 8) | this._rx[1];
-      if (this._rx.length < 2 + len) break; // partial frame; wait for more
+      if (this._rx.length < 2 + len) break;
       const payload = this._rx.slice(2, 2 + len);
       this._rx = this._rx.slice(2 + len);
       this._deliver(payload);
@@ -344,7 +322,6 @@ export class ControlClient {
     }
   }
 
-  /** Await the next complete frame payload (opcode-prefixed). */
   private _readFrame(): Promise<Uint8Array> {
     const queued = this._frames.shift();
     if (queued) return Promise.resolve(queued);
@@ -355,6 +332,11 @@ export class ControlClient {
   }
 
   private _fail(err: unknown): void {
+    if (!this._closed) {
+      this._closed = true;
+      this._connected = false;
+      this.onClose?.(err);
+    }
     if (this._waitReject) {
       const reject = this._waitReject;
       this._waiter = null;

@@ -29,7 +29,7 @@ description = "Everything CI runs"
 depends = ["lint", "typecheck", "test", "build"]
 
 [tasks.relay]
-description = "Run the relay: mise run relay <ip> [client-mac] [rtsp-port] [listen-port]"
+description = "Run the relay, serving the built app: mise run relay <ip> [client-mac] [rtsp-port] [listen-port]"
 run = "node apps/relay/main.ts"
 
 [tasks.web]
@@ -37,5 +37,15 @@ description = "Start the Vite dev server for apps/web"
 run = "pnpm --filter ./apps/web run dev"
 
 [tasks.dev]
-description = "Start the relay and the Vite dev server together"
-depends = ["relay", "web"]
+description = "Relay and Vite dev server together: mise run dev <ip> [client-mac] [rtsp-port] [relay-port]"
+usage = '''
+arg "<ip>" help="The display's IP address"
+arg "[client_mac]" help="MAC the relay authenticates as on port 6633" default="00:11:22:33:44:55"
+arg "[rtsp_port]" help="The display's RTSP port" default="554"
+arg "[relay_port]" help="Port the relay listens on; Vite proxies /ws to it" default="8081"
+'''
+run = '''
+node apps/relay/main.ts "$usage_ip" "$usage_client_mac" "$usage_rtsp_port" "$usage_relay_port" &
+trap 'kill $!' EXIT
+RELAY_PORT="$usage_relay_port" pnpm --filter ./apps/web run dev
+'''

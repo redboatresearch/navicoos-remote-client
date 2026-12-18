@@ -1,10 +1,4 @@
-// Shared RTSP/RTP helpers for the verification probes.
-//
-// These probes are intentionally SELF-CONTAINED: they inline the minimal RTSP
-// handshake and RTP header parsing rather than importing the (still-stubbed)
-// src/ modules, so their output is trustworthy independent of the
-// implementation under test. The RTP parsing here mirrors spec §3.1 exactly, so
-// running the probes also doubles as a sanity check on that logic.
+// RTSP helpers for the probes, independent of packages/rtsp.
 
 import { once } from "node:events";
 import net from "node:net";
@@ -56,7 +50,7 @@ function append(a: Uint8Array, b: Uint8Array): Uint8Array {
 /**
  * A thin RTSP connection that exposes the raw accumulating buffer so the stream
  * probe can switch from text responses into the binary `$`-framed loop without
- * dropping bytes at the boundary (the exact concern called out in spec §3.4).
+ * dropping bytes at the boundary.
  */
 export class RtspConn {
   private conn!: net.Socket;
@@ -81,7 +75,6 @@ export class RtspConn {
   async connect(): Promise<void> {
     this.conn = net.connect({ host: this.target.ip, port: this.target.port });
     await once(this.conn, "connect");
-    // Web streams over the socket, so the reader/writer code is unchanged.
     const { readable, writable } = Duplex.toWeb(this.conn);
     this.reader = readable.getReader();
     this.writer = writable.getWriter();
@@ -142,8 +135,6 @@ export class RtspConn {
   }
 }
 
-// --- RTP header parsing (mirrors spec §3.1) ---
-
 export interface RtpPacket {
   payloadType: number;
   marker: boolean;
@@ -173,8 +164,6 @@ export function parseRtp(packet: Uint8Array): RtpPacket {
 
   return { payloadType, marker, seq, timestamp, payload: packet.subarray(offset, end) };
 }
-
-// --- small formatting helpers ---
 
 export function hex(b: Uint8Array, max = b.length): string {
   return Array.from(b.subarray(0, max), (x) => x.toString(16).padStart(2, "0")).join(" ");

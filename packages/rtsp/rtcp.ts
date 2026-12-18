@@ -19,15 +19,7 @@ export interface RTCPPacket {
 }
 
 export function parseRTCPPacket(buffer: Uint8Array): RTCPPacket {
-  // Packet Types
-  // SR         Sender Report                200
-  // RR         Receiver Report              201
-  // SDES       Source Description           202
-  // BYE        Goodbye                      203
-  // APP        Application-Defined          204
-  // RTPFB      Generic RTP feedback         205
-  // PSFB       Payload-specific feedback    206
-  // XR         RTCP Extension               207
+  // Packet types (RFC 3550): 200 SR, 201 RR.
   const version = buffer[0] >> 6;
   const padding = (buffer[0] >> 5) & 0x01;
   const receptionReportCount = buffer[0] & 0x1f;
@@ -67,7 +59,7 @@ export function emptyReceiverReport(clientSSRC: number): Uint8Array {
   const report = new Uint8Array(8);
   const version = 2;
   const paddingBit = 0;
-  const reportCount = 0; // an empty report
+  const reportCount = 0;
   const packetType = 201; // Receiver Report
   const length = report.length / 4 - 1; // num 32 bit words minus 1
   report[0] = (version << 6) + (paddingBit << 5) + reportCount;

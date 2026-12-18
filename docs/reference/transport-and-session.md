@@ -6,8 +6,8 @@ The display advertises the service over mDNS as `_navico-mfd-rp._tcp` on its con
 
 ## Listener
 
-- TCP port 6633 on every firmware generation from 2014 to NOS 22.
-- Each accepted connection gets its own session state and its own virtual input device on the display. Two connected clients appear to the display as two separate input devices.
+- TCP port 6633 on units from 2014 to NOS 22.
+- Each connection has its own session state. Two connected clients act as two separate input devices.
 
 ## Framing
 
@@ -66,11 +66,11 @@ PING is not required before AUTHENTICATE. Clients send it first because the repl
 On AUTHENTICATE the display stores the 6-byte client id and the name, then:
 
 1. If the display is locked, it sends LOCK_STATUS first.
-2. If remote control is disabled on this display, it sends AUTH_RESULT with result 0 and refuses input for the whole connection. PING_REPLY flag bit 0 tells a client this in advance ([messages.md](messages.md#0x0002-ping_reply)). One product family ships with remote control disabled.
+2. If remote control is disabled on this display, it sends AUTH_RESULT with result 0 and refuses input for the whole connection. PING_REPLY flag bit 0 tells a client this in advance ([messages.md](messages.md#0x0002-ping_reply)). Some products ship with remote control disabled.
 3. If the client id is in the display's remembered list, it sends AUTH_RESULT with result 1.
-4. Otherwise it asks the user on the display to allow or deny the client, and sends no AUTH_RESULT yet. A 2 s timer runs while the request is pending; what it does is not yet known.
+4. Otherwise it asks the user on the display to allow or deny the client, and sends no AUTH_RESULT yet.
 
-When the user answers, the display sends AUTH_RESULT with the answer. If the user allows the client and chooses to remember it, the id is added to the remembered list; if the user denies it, the id is removed. The display has a "Wifi remote controllers" dialog that appears to list these clients and their Allow/Deny state (not yet confirmed on hardware).
+When the user answers, the display sends AUTH_RESULT with the answer. If the user allows the client and chooses to remember it, the id is added to the remembered list; if the user denies it, the id is removed.
 
 The client id is whatever 6 bytes the client sends, normally its MAC address. The display does not compare it with the TCP peer's hardware address, so a client that reuses a remembered id skips the prompt. Treat a remembered id as a credential.
 
@@ -87,10 +87,9 @@ A change of lock state is pushed as LOCK_STATUS to every open connection, author
 
 The display sends nothing unprompted except LOCK_STATUS and AUTH_RESULT, and has no idle timeout. A client can use PING as an application-level liveness check, since the reply echoes the client's 32-bit id.
 
-On read error or EOF the display removes the connection and its virtual input device. Keys held down at disconnect should be released when the device goes away (standard Linux input behaviour; not yet confirmed on hardware).
+When the socket closes or errors, the display drops the session. Whether keys held at that moment are released is [open-questions](open-questions.md#session) item 12.
 
-## Client behaviour notes for this repository
+## Notes for clients
 
-- The PING_REPLY string fields start one byte later than this client assumed; see [messages.md](messages.md#0x0002-ping_reply).
-- If the display is locked when a client authenticates, LOCK_STATUS arrives before AUTH_RESULT. `ControlClient.connect()` treated the first frame after AUTHENTICATE as the result and threw on opcode `0x0006`. Fixed on this branch.
-- If the display has never seen the client id, AUTH_RESULT only arrives after someone taps Allow on the display. A client should wait without a short timeout.
+- LOCK_STATUS can arrive before AUTH_RESULT. A client must not treat the first frame after AUTHENTICATE as the result.
+- If the display has never seen the client id, AUTH_RESULT arrives only after someone taps Allow on the display. A client should wait without a short timeout.

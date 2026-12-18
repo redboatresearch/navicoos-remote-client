@@ -1,0 +1,937 @@
+@layer reset, tokens, layout, components, themes;
+
+/* The remote's unit, resolved where it is set (against the remote's box) and inherited as a length. */
+@property --u {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 12px;
+}
+
+/* Hold progress on remote keys; registered so it can be animated. */
+@property --p {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+@layer reset {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  button {
+    font: inherit;
+    color: inherit;
+  }
+  [hidden] {
+    display: none;
+  }
+}
+
+/* One set of variables per theme. Red-night recolours the chrome only, never the video. */
+@layer tokens {
+  :root {
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --stage-bg: #000;
+    --bg: #0d1117;
+    --panel: #141a22;
+    --panel-2: #1b222c;
+    --line: #2a333f;
+    --text: #d9dfe7;
+    --muted: #8793a2;
+    --accent: #4aa8ff;
+    --accent-text: #061423;
+    --ok: #3fcf7d;
+    --wait: #8fb4d9;
+    --warn: #f2b33d;
+    --down: #ff6159;
+    --key: linear-gradient(#2a313b, #1f252d);
+    --key-edge: #39424f;
+    --key-text: #e8edf3;
+    --chip-bg: rgb(10 14 20 / 0.78);
+    --hatch: rgb(255 255 255 / 0.13);
+    --rail-w: 72px;
+    color-scheme: dark;
+  }
+}
+
+@layer layout {
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 13px / 1.3 var(--font);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* The host is the size container; the grid is a separate element inside it. */
+  .host {
+    position: fixed;
+    inset: 0;
+    container: host / size;
+  }
+  .shell {
+    position: relative;
+    display: grid;
+    width: 100%;
+    height: 100%;
+    grid-template: "stage" minmax(0, 1fr) "bar" auto / minmax(0, 1fr);
+  }
+  .stage {
+    grid-area: stage;
+  }
+  .bar {
+    grid-area: bar;
+  }
+  .remote {
+    grid-area: remote;
+  }
+
+  /* The remote has a fixed shape, like the hardware bezel, and scales as one piece (see .hw).
+     The app picks its arrangement and sets its size in units, --W by --H, on the shell
+     (lib/layout.ts). Docked right, its width follows from the height it gets. */
+  .shell {
+    --bar-h: 44px;
+    --head-h: 32px;
+    --umax: 18px;
+    --avail: calc(100cqh - var(--bar-h) - var(--head-h));
+    --remote-w: min(calc(var(--avail) * var(--W) / var(--H)), calc(var(--W) * var(--umax)), 36cqw);
+  }
+  .shell[data-remote="right"] {
+    grid-template:
+      "stage remote" minmax(0, 1fr)
+      "bar bar" auto
+      / minmax(0, 1fr) var(--remote-w);
+  }
+
+  /* Phone portrait: the display at full width with no bands, the bar, then the remote in the
+     rest. The app picks the arrangement that fits that box best (lib/layout.ts). */
+  .shell[data-regime="phone-port"][data-remote="bottom"] {
+    grid-template:
+      "stage" auto
+      "bar" auto
+      "remote" minmax(0, 1fr)
+      / minmax(0, 1fr);
+  }
+  .shell[data-regime="phone-port"][data-remote="bottom"] .stage {
+    aspect-ratio: var(--aspect);
+    max-height: 62cqh;
+  }
+
+  /* Phone landscape: a rail on the right instead of a bottom bar. */
+  .shell[data-regime="phone-land"] {
+    --bar-h: 0px;
+    grid-template: "stage bar" minmax(0, 1fr) / minmax(0, 1fr) var(--rail-w);
+  }
+  .shell[data-regime="phone-land"][data-remote="right"] {
+    grid-template: "stage remote bar" minmax(0, 1fr) / minmax(0, 1fr) var(--remote-w) var(--rail-w);
+  }
+
+  /* Floating: over the stage, top right, draggable by its header; the same shape as docked. */
+  .remote[data-placement="float"] {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: var(--remote-w);
+    height: calc(100cqh - var(--bar-h) - 24px);
+    z-index: 10;
+    box-shadow: 0 12px 40px rgb(0 0 0 / 0.55);
+    border-radius: 10px;
+  }
+  .shell[data-regime="phone-land"] .remote[data-placement="float"] {
+    right: calc(var(--rail-w) + 8px);
+    top: 8px;
+    height: calc(100cqh - 16px);
+  }
+}
+
+@layer components {
+  .stage {
+    position: relative;
+    overflow: hidden;
+    background: var(--stage-bg);
+    min-width: 0;
+    min-height: 0;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .frame {
+    position: absolute;
+    transform-origin: center;
+    will-change: transform;
+  }
+  .video {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .cursor {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    margin: -11px 0 0 -11px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    box-shadow:
+      0 0 0 1.5px rgb(0 0 0 / 0.7),
+      inset 0 0 0 1.5px rgb(0 0 0 / 0.5);
+    transform: scale(var(--inv-scale, 1));
+    pointer-events: none;
+  }
+  .cursor.pressed {
+    background: rgb(255 255 255 / 0.45);
+  }
+  .stage-empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    text-align: center;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .stage-chip {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 16px);
+    width: max-content;
+    padding: 5px 10px 5px 24px;
+    border-radius: 6px;
+    background: var(--chip-bg);
+    color: var(--text);
+    font-size: 12px;
+    pointer-events: none;
+    backdrop-filter: blur(4px);
+  }
+  .stage-chip::before {
+    content: "";
+    position: absolute;
+    left: 10px;
+    top: calc(50% - 4px);
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--tone);
+  }
+  .tone-ok {
+    --tone: var(--ok);
+  }
+  .tone-wait {
+    --tone: var(--wait);
+  }
+  .tone-warn {
+    --tone: var(--warn);
+  }
+  .tone-down {
+    --tone: var(--down);
+  }
+  .lock-flash {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 72px;
+    height: 72px;
+    margin: -36px 0 0 -36px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: rgb(0 0 0 / 0.5);
+    color: #fff;
+    pointer-events: none;
+    animation: flash 900ms ease-out forwards;
+  }
+  .lock-flash .icon {
+    width: 36px;
+    height: 36px;
+  }
+  @keyframes flash {
+    0% {
+      opacity: 0.95;
+    }
+    60% {
+      opacity: 0.8;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+  .toast {
+    position: absolute;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 24px);
+    width: max-content;
+    padding: 6px 12px;
+    border-radius: 6px;
+    background: var(--chip-bg);
+    border: 1px solid var(--down);
+    color: var(--text);
+    font-size: 12px;
+    pointer-events: none;
+  }
+
+  /* The bar: status (connection, readouts) and controls (mode switch, pad switch, tools).
+     One grid template per regime places them; inside a group items simply follow in a run. */
+  .bar {
+    --bar-space: 8px;
+    height: var(--bar-h);
+    display: grid;
+    grid-template: "status controls" / auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--bar-space);
+    padding: 6px 10px;
+    min-width: 0;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+  }
+  .bar-status,
+  .bar-controls,
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: var(--bar-space);
+    min-width: 0;
+  }
+  .bar-status {
+    grid-area: status;
+  }
+  .bar-controls {
+    grid-area: controls;
+  }
+  /* The tools sit at the far end of the controls. */
+  .tools {
+    margin-inline-start: auto;
+  }
+  .bar button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--panel-2);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .bar button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .bar button[aria-pressed="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-text);
+  }
+  .conn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-weight: 600;
+  }
+  .dot {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--tone);
+  }
+  .readout,
+  .zoom-level {
+    font: 12px var(--mono);
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .readout {
+    min-width: 9ch;
+  }
+  .bar .zoom-level {
+    padding: 0 7px;
+    color: var(--text);
+  }
+  .modes {
+    margin: 0;
+    min-width: 0;
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel-2);
+  }
+  .bar .modes button {
+    height: 26px;
+    border-color: transparent;
+    background: transparent;
+  }
+  .bar .modes button[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--accent-text);
+  }
+  .bar .unlock {
+    position: relative;
+    overflow: hidden;
+    border-color: var(--warn);
+    color: var(--warn);
+  }
+  .unlock::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 0;
+    background: var(--warn);
+    opacity: 0.35;
+  }
+  .unlock.holding::before {
+    width: 100%;
+    transition: width var(--hold-ms) linear;
+  }
+
+  /* The status sentence shows over the stage (the stage chip), except in phone portrait,
+     where the stage is small and the sentence goes in the bar under the connection state. */
+  .conn-detail {
+    display: none;
+  }
+
+  /* Phone portrait: status over controls. */
+  .shell[data-regime="phone-port"] .bar {
+    --bar-space: 6px;
+    height: auto;
+    grid-template: "status" "controls" / minmax(0, 1fr);
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+  .shell[data-regime="phone-port"] .bar button {
+    gap: 4px;
+    padding: 0 6px;
+  }
+  .shell[data-regime="phone-port"] .conn {
+    flex: 1;
+    flex-wrap: wrap;
+  }
+  .shell[data-regime="phone-port"] .stage-chip {
+    display: none;
+  }
+  .shell[data-regime="phone-port"] .conn-detail {
+    display: block;
+    flex-basis: 100%;
+    font-weight: 400;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  /* Room is short: the mode switch drops its icons so the tools keep their labels. */
+  .shell[data-regime="phone-port"] .modes svg {
+    display: none;
+  }
+  /* Narrow phones: the tools go to icons only, so Ctrl's Pad switch still fits on the row. */
+  @container host (width < 380px) {
+    .shell[data-regime="phone-port"] .tool span {
+      display: none;
+    }
+  }
+
+  /* A narrow tablet has no room for the one row in full: the mode switch drops its icons and
+     the tools their labels (their names stay in the tooltips). */
+  @container host (width < 780px) {
+    .shell[data-regime="tablet"] :is(.modes svg, .tool span) {
+      display: none;
+    }
+  }
+
+  /* Phone landscape: a rail. Status on top, controls below with the tools at the bottom;
+     icons over short labels. */
+  .shell[data-regime="phone-land"] .bar {
+    --bar-space: 5px;
+    height: auto;
+    grid-template: "status" auto "controls" minmax(0, 1fr) / minmax(0, 1fr);
+    align-items: stretch;
+    padding: 6px 5px;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+    overflow-y: auto;
+  }
+  .shell[data-regime="phone-land"] :is(.bar-status, .bar-controls, .tools, .modes) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .shell[data-regime="phone-land"] .tools {
+    margin: auto 0 0;
+  }
+  .shell[data-regime="phone-land"] .conn {
+    flex-direction: column;
+    gap: 3px;
+    text-align: center;
+    font-size: 11px;
+  }
+  .shell[data-regime="phone-land"] .readout {
+    min-width: 0;
+    text-align: center;
+    font-size: 10px;
+  }
+  .shell[data-regime="phone-land"] .bar button {
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    height: auto;
+    min-height: 32px;
+    padding: 3px 2px;
+    font-size: 10px;
+  }
+  .shell[data-regime="phone-land"] .bar .zoom-level {
+    min-height: 24px;
+  }
+
+  .remote {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--panel);
+    border-left: 1px solid var(--line);
+    overflow: hidden;
+  }
+  .remote[data-placement="bottom"] {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .remote[data-placement="float"] {
+    border: 1px solid var(--line);
+  }
+  .remote[inert] {
+    opacity: 0.45;
+  }
+  .remote-head {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    height: var(--head-h);
+    padding: 0 4px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel-2);
+  }
+  .remote[data-placement="float"] .remote-head {
+    cursor: grab;
+    touch-action: none;
+  }
+  .icon-btn {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .icon-btn:hover {
+    background: var(--line);
+    color: var(--text);
+  }
+  /* The body is the box the remote is fitted into. */
+  .remote-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    place-content: center;
+    container-type: size;
+  }
+
+  /* The remote. The bezel's own geometry: Pages; WheelKey and Menu; the rotary; Enter and
+     Cancel; the arrow pad; Mark and Power. Then the keys the bezel lacks: zoom, Waypoint and Goto, WIN, MOB.
+     Everything is measured in --u: a key is 4u across, the rotary and arrow pad 9u, gaps and the
+     outer margin 1u. --W and --H, set on the shell from lib/layout.ts, are the arrangement's
+     size in u, and --u is the largest unit that fits the box, so the remote fills it. One grid
+     template per arrangement; the app picks one (data-arrangement). */
+  .hw {
+    --u: min(calc(100cqw / var(--W)), calc(100cqh / var(--H)), var(--umax));
+    --k: calc(4 * var(--u));
+    --rot: calc(9 * var(--u));
+    --pad: calc(9 * var(--u));
+    display: grid;
+    width: calc(var(--W) * var(--u));
+    height: calc(var(--H) * var(--u));
+    padding: var(--u);
+    gap: var(--u);
+    place-items: center;
+  }
+  [data-arrangement="column"] .hw {
+    grid-template:
+      "page page" var(--k)
+      "wheel menu" var(--k)
+      "rot rot" var(--rot)
+      "enter cancel" var(--k)
+      "dpad dpad" var(--pad)
+      "mark power" var(--k)
+      "zout zin" var(--k)
+      "wpt goto" var(--k)
+      "win win" var(--k)
+      "mob mob" calc(3 * var(--u))
+      / var(--k) var(--k);
+  }
+  [data-arrangement="two-column"] .hw {
+    grid-template:
+      "page page . dpad dpad" var(--k)
+      "wheel menu . dpad dpad" var(--k)
+      "rot rot . mark power" var(--k)
+      "rot rot . zout zin" var(--k)
+      "enter cancel . wpt goto" var(--k)
+      "mob mob . win win" var(--k)
+      / var(--k) var(--k) 0 var(--k) var(--k);
+  }
+  [data-arrangement="console"] .hw {
+    grid-template:
+      "page wheel menu mark wpt power" var(--k)
+      "enter rot rot dpad dpad zin" var(--k)
+      "cancel rot rot dpad dpad zout" var(--k)
+      "win mob mob mob mob goto" var(--k)
+      / var(--k) var(--k) var(--k) var(--k) var(--k) var(--k);
+  }
+
+  .key {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: var(--k);
+    height: var(--k);
+    padding: 0;
+    border: 1px solid var(--key-edge);
+    border-radius: 50%;
+    background: var(--key);
+    color: var(--key-text);
+    font-weight: 700;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.07),
+      0 2px 3px rgb(0 0 0 / 0.45);
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .key-face {
+    position: relative;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+  }
+  .key-icon {
+    width: calc(var(--k) * 0.44);
+    height: calc(var(--k) * 0.44);
+  }
+  .key-text {
+    font-size: calc(var(--k) * 0.27);
+    letter-spacing: 0.04em;
+  }
+  .key-pill {
+    width: 100%;
+    height: calc(var(--k) * 0.72);
+    border-radius: 999px;
+    font-size: calc(var(--k) * 0.3);
+    letter-spacing: 0.06em;
+  }
+  .key.a-mob {
+    color: var(--down);
+    border-color: color-mix(in srgb, var(--down) 55%, var(--key-edge));
+    background:
+      linear-gradient(color-mix(in srgb, var(--down) 16%, transparent), transparent), var(--key);
+  }
+
+  /* Keyboard hint, bottom right of the key. Hidden where there is no keyboard to speak of. */
+  .hint {
+    position: absolute;
+    right: -6px;
+    bottom: -5px;
+    min-width: 15px;
+    padding: 0 3px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--panel-2);
+    color: var(--muted);
+    font: 600 9.5px / 13px var(--mono);
+    text-align: center;
+    pointer-events: none;
+  }
+  @media (hover: none) and (pointer: coarse) {
+    .hint {
+      display: none;
+    }
+  }
+
+  /* Pressed: by pointer, by its hotkey, or while a long press is decided. */
+  .key.is-ready:active,
+  .key.kbd-down,
+  .key:not(.phase-idle) {
+    transform: translateY(1px);
+    border-color: var(--accent);
+    box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.5);
+  }
+
+  /* Progress: a ring on round keys, a bar across pills. --p runs 0% to 100%. */
+  .key::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    background: conic-gradient(var(--fill, var(--accent)) var(--p), transparent 0);
+    mask: radial-gradient(circle, transparent 60%, #000 62%);
+    pointer-events: none;
+    opacity: 0;
+  }
+  .key-pill::before {
+    background: linear-gradient(90deg, var(--fill, var(--accent)) var(--p), transparent 0);
+    mask: none;
+  }
+  .key.has-long.phase-down::before {
+    opacity: 0.9;
+    animation: fill var(--press-ms) linear forwards;
+  }
+  .key.phase-arming::before {
+    --fill: var(--down);
+    opacity: 1;
+    animation: fill var(--press-ms) linear forwards;
+  }
+  .key.phase-sent::before {
+    --p: 100%;
+    opacity: 1;
+  }
+  .key.guarded.phase-sent::before {
+    --fill: var(--down);
+  }
+  /* MOB, the one pill, is guarded: a softer fill across its width. */
+  .key-pill.guarded::before,
+  .key-pill.phase-arming::before,
+  .key-pill.phase-sent::before {
+    --fill: color-mix(in srgb, var(--down) 55%, transparent);
+  }
+  .key-pill.phase-sent {
+    color: var(--key-text);
+  }
+  @keyframes fill {
+    from {
+      --p: 0%;
+    }
+    to {
+      --p: 100%;
+    }
+  }
+
+  /* Not usable now (locked, waiting): dimmed. Not on this connection at all: dimmed and
+     hatched. Not in the display's own key list (may still work): dashed edge. */
+  .key.is-disabled,
+  .key.is-unavailable {
+    cursor: not-allowed;
+    opacity: 0.5;
+    box-shadow: none;
+  }
+  .key.unreported {
+    border-style: dashed;
+    border-color: var(--muted);
+  }
+
+  /* Rotary: drag up or down (16 px per detent), or scroll over it. */
+  .rotary {
+    position: relative;
+    width: var(--rot);
+    height: var(--rot);
+    cursor: ns-resize;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .rotary-ticks {
+    position: absolute;
+    inset: 0;
+    stroke: var(--muted);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+  }
+  .knob {
+    position: absolute;
+    inset: 15%;
+    border: 1px solid var(--key-edge);
+    border-radius: 50%;
+    background:
+      repeating-conic-gradient(rgb(255 255 255 / 0.05) 0 4deg, transparent 4deg 8deg), var(--key);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.08),
+      0 3px 6px rgb(0 0 0 / 0.5);
+    transition: transform 90ms ease-out;
+  }
+  .pip {
+    position: absolute;
+    top: 6%;
+    left: 50%;
+    width: 4px;
+    height: 13%;
+    margin-left: -2px;
+    border-radius: 2px;
+    background: var(--down);
+  }
+  .rotary-label {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    text-align: center;
+    pointer-events: none;
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.2;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .rotary-name {
+    font-weight: 700;
+    color: var(--key-text);
+  }
+  .rotary-hint {
+    right: 0;
+    bottom: 0;
+  }
+  .rotary.is-disabled,
+  .rotary.is-unavailable {
+    cursor: not-allowed;
+  }
+  .rotary.is-disabled .knob,
+  .rotary.is-unavailable .knob,
+  .rotary.is-disabled .rotary-ticks,
+  .rotary.is-unavailable .rotary-ticks {
+    opacity: 0.5;
+  }
+
+  /* Arrow pad: a round plate with four arrow keys on it. */
+  .dpad {
+    position: relative;
+    width: var(--pad);
+    height: var(--pad);
+    display: grid;
+    grid-template:
+      ". up ." 1fr
+      "left . right" 1fr
+      ". down ." 1fr / 1fr 1fr 1fr;
+    padding: 4%;
+    border: 1px solid var(--key-edge);
+    border-radius: 50%;
+    background: var(--key);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.07),
+      0 3px 6px rgb(0 0 0 / 0.5);
+  }
+  .key-arrow {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 30%;
+    background: transparent;
+    box-shadow: none;
+  }
+  .key-arrow .key-icon {
+    width: calc(var(--pad) * 0.15);
+    height: calc(var(--pad) * 0.15);
+  }
+  .key-arrow.a-down .key-face {
+    rotate: 180deg;
+  }
+  .key-arrow.a-left .key-face {
+    rotate: -90deg;
+  }
+  .key-arrow.a-right .key-face {
+    rotate: 90deg;
+  }
+  .key-arrow .hint {
+    display: none;
+  }
+  .dpad .key-arrow.is-disabled,
+  .dpad .key-arrow.is-unavailable {
+    opacity: 1;
+  }
+  .dpad.is-disabled,
+  .dpad.is-unavailable {
+    opacity: 0.5;
+    box-shadow: none;
+  }
+  .key-arrow.is-ready:active,
+  .key-arrow.kbd-down,
+  .key-arrow:not(.phase-idle) {
+    transform: none;
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    box-shadow: none;
+  }
+  .dpad-hint {
+    right: -2px;
+    bottom: 0;
+  }
+
+  /* Hatching for controls the relay cannot send at all (after the rules it overrides). */
+  .key.is-unavailable,
+  .rotary.is-unavailable .knob,
+  .dpad.is-unavailable {
+    background:
+      repeating-linear-gradient(135deg, transparent 0 5px, var(--hatch) 5px 6.5px), var(--key);
+  }
+  .dpad.is-unavailable .key,
+  .dpad.is-disabled .key {
+    background: transparent;
+  }
+}
+
+@layer themes {
+  [data-theme="day"] {
+    --bg: #e9edf2;
+    --panel: #f7f9fb;
+    --panel-2: #e8ecf1;
+    --line: #c4ccd6;
+    --text: #18202a;
+    --muted: #5a6573;
+    --accent: #0a6fd6;
+    --accent-text: #fff;
+    --ok: #1f9d55;
+    --wait: #4a77a8;
+    --warn: #b7791f;
+    --down: #d1342b;
+    --key: linear-gradient(#ffffff, #e5e9ee);
+    --key-edge: #b9c2cd;
+    --key-text: #18202a;
+    --chip-bg: rgb(255 255 255 / 0.88);
+    --hatch: rgb(0 0 0 / 0.14);
+    color-scheme: light;
+  }
+  [data-theme="red-night"] {
+    --bg: #000;
+    --panel: #0a0000;
+    --panel-2: #140202;
+    --line: #3a0a0a;
+    --text: #e0301e;
+    --muted: #9a2216;
+    --accent: #b3200f;
+    --accent-text: #000;
+    --ok: #ff4a2e;
+    --wait: #8c1d10;
+    --warn: #d6381f;
+    --down: #ff2a10;
+    --key: linear-gradient(#1c0404, #120202);
+    --key-edge: #4a0d0a;
+    --key-text: #e0301e;
+    --chip-bg: rgb(10 0 0 / 0.85);
+    --hatch: rgb(224 48 30 / 0.22);
+  }
+  [data-theme="red-night"] .cursor {
+    border-color: #ff3b1f;
+  }
+}

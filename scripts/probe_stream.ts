@@ -1,18 +1,5 @@
-// probe_stream.ts — interleaved H.264 stream analyzer.
-//
-// Performs the full TCP-interleaved handshake, then reads the `$`-framed stream
-// for a few seconds and reports the empirical facts the depacketizer (spec §3.3)
-// and main.ts (§3.5) depend on but that have NOT been validated against a live
-// device:
-//
-//   • which interleaved channels actually appear (0 = RTP video, 1 = RTCP)
-//   • RTP payload-type sanity
-//   • NAL-type distribution: single / STAP-A / FU-A, and which NAL types ride them
-//   • whether SPS(7)/PPS(8)/AUD(9) appear IN-BAND (matters if SDP lacked them)
-//   • whether IDR keyframes (type 5) appear, and how often
-//   • MARKER-BIT RELIABILITY vs timestamp-change AU delimiting (§3.3 fallback)
-//   • RTCP traffic on channel 1 (§4 — does the stream need receiver reports?)
-//   • RTP sequence gaps (should be zero over TCP) and rough frame rate
+// Reads the interleaved stream for a few seconds and reports channels, NAL types,
+// in-band SPS/PPS, IDRs, marker bits vs timestamps, RTCP, gaps and frame rate.
 //
 // Usage:
 //   node scripts/probe_stream.ts [IP] [PORT] [PATH] [--secs=8]
@@ -240,7 +227,6 @@ async function main() {
   }
   conn.close();
 
-  // --- report ---
   const line = (l: string) => console.log(l);
   line(`\n${"═".repeat(72)}`);
   line("STREAM ANALYSIS");
@@ -274,7 +260,7 @@ async function main() {
   // marker-bit reliability — compare marker count to access-unit count.
   // distinctTimestamps ≈ number of access units; markerSet ≈ AUs the encoder
   // flagged. If marker count is ~0 or far below AU count, the timestamp-change
-  // fallback (§3.3) is load-bearing.
+  // fallback is load-bearing.
   const aus = s.distinctTimestamps.size;
   line("\nAccess-unit delimiting:");
   line(`  distinct RTP timestamps (~AUs): ${aus}`);
@@ -282,7 +268,7 @@ async function main() {
   line(`  timestamp changes:              ${s.tsChanges}`);
   let markerVerdict: string;
   if (s.markerSet === 0) {
-    markerVerdict = "❌ marker NEVER set — timestamp-change fallback is REQUIRED (§3.3).";
+    markerVerdict = "❌ marker NEVER set — timestamp-change fallback is REQUIRED.";
   } else if (aus > 0 && Math.abs(s.markerSet - aus) <= Math.max(2, aus * 0.1)) {
     markerVerdict = "✅ marker count ≈ AU count — marker bit looks RELIABLE.";
   } else {
@@ -325,20 +311,20 @@ async function main() {
       } — ` +
         `${
           s.inbandSps || s.inbandPps
-            ? "in-band capture fallback (§3.2) is viable."
-            : "client MUST get SPS/PPS from SDP (§3.2 sprop-parameter-sets)."
+            ? "in-band capture fallback is viable."
+            : "client MUST get SPS/PPS from SDP (sprop-parameter-sets)."
         }`,
     );
     line(`  • ${markerVerdict}`);
     line(
       `  • RTCP ${
-        s.rtcpPackets ? "IS present on ch1 — server may expect receiver reports (§4)." : "absent."
+        s.rtcpPackets ? "IS present on ch1 — server may expect receiver reports." : "absent."
       }`,
     );
     line(
       `  • IDR keyframes ${
         s.idrNals
-          ? "present — keyframe gate (§3.5) will unblock."
+          ? "present — keyframe gate will unblock."
           : "NOT seen — keyframe gate would stall; capture longer or check stream."
       }`,
     );

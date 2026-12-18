@@ -8,6 +8,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@nos-mirror/protocol": "workspace:*",
     "@nos-mirror/rtsp": "workspace:*",
     "ws": "8.23.3"
   },
