@@ -2,8 +2,8 @@
 .git
 node_modules/
 **/node_modules/
+**/dist/
 reference-client/
-plans/
 scripts/
 wireguard/
 *.conf

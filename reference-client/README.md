@@ -53,30 +53,9 @@ The MFD's physical hardware buttons are mapped to your Mac's keyboard:
 
 ---
 
-## Technical Protocol Analysis
+## Protocol
 
-`navicoos-remote-client` implements a custom binary TCP protocol on port `6633` over which control packets are exchanged.
-
-### Packet Structure
-All packets sent and received follow a strict binary format:
-1. **Length** (2 bytes): Total length of the payload
-2. **Opcode** (2 bytes): Identifies the action type (e.g., Ping, Auth, Touch)
-3. **Payload Data**: Variable length
-
-### Handshake Sequence
-1. **Ping Request (`0x0001`)**: The client sends a hardcoded Ping ID (`0x4403D7C3`).
-2. **Ping Reply (`0x0002`)**: The MFD responds with its device identity string, software version, display resolution (e.g., 1280x720), and an array of hardware button indices mapped to numerical keycodes.
-3. **Auth Request (`0x0003`)**: The client sends its MAC address (6 bytes) and an ASCII string name (null-padded to 32 bytes, e.g., `"iPad"`).
-4. **Auth Ack (`0x0004`)**: The MFD echoes back the MAC address and an `0x01` success flag to complete the handshake. (Older versions of the script incorrectly sent additional static packets instead of waiting for this response).
-
-### Interaction Packets
-* **Touch Events (`0x1001`)**:
-  Includes a 32-bit monotonic timestamp, X/Y coordinates, an event type (`0x00` = press, `0x01` = drag, `0x02` = release), and a touch count (usually `1`).
-* **Key Events (`0x1003`)**:
-  Includes the numerical keycode (derived dynamically from the Ping Reply) and a press state (`1` = press, `0` = release).
-
-### Video Stream
-The device broadcasts the screen mirror via an RTSP video stream located at `rtsp://<IP_ADDRESS>:554/screenmirror`. The client consumes this via `libmpv` configured for ultra-low latency.
+See [docs/reference](../docs/reference/README.md).
 
 ## Acknowledgements
 
