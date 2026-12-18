@@ -20,10 +20,22 @@ run = "pnpm -r --include-workspace-root run typecheck"
 description = "Run every package's Vitest suite once"
 run = "pnpm -r run test"
 
+[tasks.build]
+description = "Build the web app to apps/web/dist"
+run = "pnpm -r run build"
+
 [tasks.check]
 description = "Everything CI runs"
-depends = ["lint", "typecheck", "test"]
+depends = ["lint", "typecheck", "test", "build"]
 
 [tasks.relay]
 description = "Run the relay: mise run relay <ip> [client-mac] [rtsp-port] [listen-port]"
 run = "node apps/relay/main.ts"
+
+[tasks.web]
+description = "Start the Vite dev server for apps/web"
+run = "pnpm --filter ./apps/web run dev"
+
+[tasks.dev]
+description = "Start the relay and the Vite dev server together"
+depends = ["relay", "web"]
