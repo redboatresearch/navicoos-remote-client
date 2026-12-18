@@ -1,5 +1,7 @@
 # navicoos-remote-client
 
+> Unmaintained reference. This Python client is kept as the original implementation of the control protocol. It is not linted, tested or built with the rest of the repository; only its Python version is pinned in the root `mise.toml`.
+
 A native macOS remote display and control client for B&G Vulcan/Zeus marine chartplotter displays (and similar Navico devices).
 
 This application establishes a TCP connection to send control packets (mouse clicks, dragging, hardware key presses) to the MFD, and receives an ultra low-latency RTSP video stream mirroring the display.
