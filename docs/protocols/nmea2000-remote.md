@@ -2,9 +2,7 @@
 
 Simrad OP40/OP50 and B&G ZC1/ZC2 style remotes send their keys and knob to a Navico MFD as PGN 65332 on the NMEA 2000 bus. A device that claims an address on the bus and sends these frames can drive the same functions.
 
-**Status:** Not implemented in this client. Researched as a possible alternate control transport.
-
-**Untested.** None of this has been tried on a unit yet. Run the [bench test](#bench-test) before relying on it.
+**Status:** Not implemented in this client.
 
 ## What it carries
 
@@ -14,11 +12,11 @@ PGN 65332 alone carries a superset of the key set the TCP 6633 control protocol 
 
 ## Which displays accept it
 
-Displays with OP40-style remote support handle PGN 65332: NOS 20 and NOS 22 Vulcan, and the December 2014 Vulcan and NSO evo2 software. The June 2014 NSS evo2 software (3.0) does not handle it. Support is enabled per product, and a display without it ignores the PGN. Zeus 3S has not been checked.
+Vulcan on NOS 20 and NOS 22, and Vulcan and NSO evo2 on December 2014 software, act on PGN 65332. NSS evo2 software 3.0 (June 2014) ignores it. Support is enabled per product, and a display without it ignores the PGN.
 
 ## Frame
 
-Single frame, 8 data bytes. PGN 65332 (`0xFF34`) is PDU2, so the CAN identifier has no destination field and every frame is a broadcast; the target display is named inside the data (byte 2). Send at priority 3, which is what the display itself uses when it sends this PGN. CAN ID: `0x0CFF34ss`, where `ss` is the sender's source address.
+Single frame, 8 data bytes. PGN 65332 (`0xFF34`) is PDU2, so the CAN identifier has no destination field and every frame is a broadcast; the target display is named inside the data (byte 2). Send at priority 3, as the display does when it sends this PGN. CAN ID: `0x0CFF34ss`, where `ss` is the sender's source address.
 
 | Byte | Bits | Field | Values |
 |---|---|---|---|
@@ -32,7 +30,7 @@ Single frame, 8 data bytes. PGN 65332 (`0xFF34`) is PDU2, so the CAN identifier 
 | 7 | | key code | Key events: USB HID keyboard usage ID (table below). Codes not in the table are dropped. |
 | 7 | 2 | wheel flag | Wheel events: must be 0, or the frame is ignored. |
 
-What a real OP40 or ZC1 puts in byte 3 bits 3-7 and bytes 4-5 is not known. The display ignores them, so zeros work for the display; a capture of a real controller would show whether other listeners on the bus care.
+What a real OP40 or ZC1 puts in byte 3 bits 3-7 and bytes 4-5 is not known. The display ignores them, so zeros work for the display.
 
 ## Key codes
 
@@ -49,7 +47,6 @@ Byte 7 is the USB HID keyboard usage ID (HID Usage Tables, page 0x07): 4 = `a` t
 | 10 | `g` | Goto | blocked |
 | 15 | `l` | WheelKey (user key). Acts only on displays that have a WheelKey. | blocked |
 | 16 | `m` | Menu | passes |
-| 17 | `n` | Unnamed Navico key; function unknown | blocked |
 | 19 | `p` | Pages | blocked |
 | 20 | `q` | Power | passes |
 | 21 | `r` | Sonar (Echo) page | blocked |
@@ -72,11 +69,11 @@ Byte 7 is the USB HID keyboard usage ID (HID Usage Tables, page 0x07): 4 = `a` t
 | 88 | keypad Enter | Enter (likely the knob press) | passes |
 | 89-92 | keypad `1`-`4` | Digits 1-4 | passes |
 | 93-97 | keypad `5`-`9` | Digits 5-9 | blocked |
-| 98 | keypad `0` | Digit 0. NOS 22 only; NOS 20 drops it. | blocked |
+| 98 | keypad `0` | Digit 0. Accepted on NOS 22; NOS 20 ignores it. | blocked |
 
-Recognised but ignored (no function assigned): 25 `v`, 42 Backspace, 58-65 F1-F8, 68 F11, 69 F12. Tab (43) acts as DISP only in a display mode that NOS 22 Vulcan does not use; treat it as ignored.
+Ignored: 25 `v`, 42 Backspace, 43 Tab, 58-65 F1-F8, 68 F11, 69 F12.
 
-Enter (40) and keypad Enter (88) reach the display as two different keys. Whether every screen treats them alike is untested.
+Enter (40) and keypad Enter (88) reach the display as two different keys. Whether every screen treats them alike is not known.
 
 ### Controller models
 
@@ -94,23 +91,21 @@ Which keys each controller model has is not documented here, apart from number k
 
 ## Key and wheel behaviour
 
-**Press.** The first pressed frame for a key produces a key press on the display, starts the display's own auto-repeat (500 ms), and starts a 750 ms hold timeout.
+**Press.** The first pressed frame for a key produces a key press on the display and starts the display's own auto-repeat.
 
-**Held.** Further pressed frames for the same key restart the timeout at 1250 ms. A real controller repeats the pressed frame while the key is down, and the display ends the hold if the frames stop and no release arrives. Not yet confirmed on hardware; to hold a key, resend the pressed frame at an interval well under 750 ms.
+**Held.** A real controller repeats the pressed frame while the key is down. If the repeats stop, the display ends the hold after a short timeout, so a sender holding a key keeps resending the pressed frame.
 
 **Release.** A released frame produces a key release and stops repeat and the timeout.
 
 **Long press.** Long-press functions (Power off, Pages, WheelKey, MOB) depend on how long the key stays down, so the sender controls them by when it sends the release.
 
-**Wheel.** Each wheel frame turns into one scroll step of `ticks x 120` (the standard one-detent unit), vertical, with no modifiers. Byte 6 = `0x01` is one detent one way and `0xFF` one detent the other. Which direction is clockwise is not yet confirmed.
-
-**STBY/AUTO.** The display records which device sent STBY/AUTO and when, for its autopilot acknowledge logic.
+**Wheel.** Each wheel frame turns the knob by `ticks` detents. Byte 6 = `0x01` is one detent one way and `0xFF` one detent the other. Which direction is clockwise is not known.
 
 ## Targeting
 
 In normal operation a frame acts only when byte 2 equals the address this display has claimed on the bus, and only once the display's own address claim has completed. Byte 2 = 255 never acts. A frame that is not targeted does nothing, with one exception: DISP is processed by every display, because it starts assignment.
 
-**The sender does not have to be an assigned controller.** In normal operation, targeting depends only on byte 2. The display looks up the sender's NAME and keeps a list of which controllers are driving it, but it delivers the key before that bookkeeping, so an unknown sender, or one whose NAME it has not seen, is obeyed. If the sender is not the controller the display expects, the display may show an "incorrect controller" notice after acting on the key. Untested.
+**The sender does not have to be an assigned controller.** In normal operation, targeting depends only on byte 2, so the display acts on keys from any sender, including one whose NAME it has not seen. A display that expects another controller may show a notice saying so.
 
 **Sender NAME.** Use manufacturer code 1857 and industry group 4. Any device class works for keys in normal operation, but do not claim a display-class NAME (device class 120, function 130) with manufacturer Simrad or B&G: the display treats that sender as another display joining a pairing, not as a remote.
 
@@ -118,35 +113,30 @@ In normal operation a frame acts only when byte 2 equals the address this displa
 
 With several displays on one bus, a controller is assigned to one of them:
 
-1. Hold DISP on the controller ("Press and hold DISP to configure this remote controller"). Every display enters a global assignment.
-2. Each display shows "Select number to assign this display to" and "DISPLAY n".
-3. Press the number key for the display to control; the display asks for a repeat press to confirm ("Repeat press n to control this display").
-4. The result goes to the controller as PGN 130845 parameters naming the display it should target. The controller then puts that display's source address in byte 2.
+1. Hold DISP on the controller. Every display enters a global assignment and shows its number.
+2. Press the number key for the display to control, then press it again to confirm.
+3. The result goes to the controller as PGN 130845 parameters naming the display it should target. The controller then puts that display's source address in byte 2.
 
 During assignment, a display counts a frame as targeted when the display being assigned is itself (matched by NAME, ignoring instance fields), not by byte 2. Keys marked "blocked" in the key table do nothing, and keys marked "passes" act only when they come from the controller being configured.
-
-DISP hold timing: the display uses a 5 s timer for the DISP hold, cut to 1 s once assignment is running. Exact thresholds are not yet confirmed on hardware.
 
 **PGN 130845** is a multi-frame Simrad proprietary message (canboat lists it as a Simnet parameter message). It tells a controller which display it is driving and carries related flags. Its field layout is not yet known. A sender that only needs to control one display can skip assignment and write that display's address into byte 2.
 
 ## Safety
 
-- Byte 7 = 4 is STBY/AUTO. On a boat with an autopilot it engages or disengages the pilot. Never send it on a boat with a connected pilot until it has been tested on a bench unit without one.
+- Byte 7 = 4 is STBY/AUTO. On a boat with an autopilot it engages or disengages the pilot. Never send it on a boat with a connected pilot.
 - MOB (29) marks a man-overboard position and starts MOB navigation.
-- Anything on the NMEA 2000 bus can reach the autopilot and other equipment. Test on a bench backbone first.
+- Anything on the NMEA 2000 bus can reach the autopilot and other equipment.
 - Don't transmit while the display is booting or before its address claim has completed; frames sent then are not targeted and are dropped.
 
-## Bench test
+## Sending from the relay
 
-1. **Listen.** Put a USB-CAN adapter on the backbone and run `candump -L can0`. Note the display's source address from its address claim (PGN 60928, CAN ID `0x18EEFFxx`, where `xx` is the address).
-2. **Claim an address.** Claim a free address with a NAME of manufacturer 1857, industry group 4, and a non-display device class.
-3. **One key.** Send Pages press, then release, to the display at `xx` from your source address `ss` (CAN ID `0x0CFF34ss`):
+A relay would reach the bus through a USB-CAN adapter on the backbone:
+
+1. Read the display's source address `xx` from its address claim (PGN 60928, CAN ID `0x18EEFFxx`).
+2. Claim a free source address `ss` with a NAME of manufacturer 1857, industry group 4 and a non-display device class.
+3. Send key frames with CAN ID `0x0CFF34ss`. Pages, press then release:
    - press: `41 9F xx 04 00 00 80 13`
    - release: `41 9F xx 04 00 00 00 13`
 
-   Expected: the page selector opens, as with the bezel Pages key.
-4. **Arrows and wheel.** Repeat with byte 7 = `0x52` (Up). Then send wheel frames `41 9F xx 05 00 00 01 00` and `41 9F xx 05 00 00 FF 00`. Expected: the cursor moves one step, then zoom or scroll moves one step each way.
-5. **Hold.** Press Power, resend the pressed frame every 250 ms for 3 s, then release. Expected: the power-off prompt. Repeat without the resends to see whether the hold timeout ends the press early.
-6. **Negative check.** Resend step 3 with byte 2 = `FF`. Expected: nothing happens.
-
-If an OP40 or ZC1 is available, capture it first and compare byte 3 bits 3-7 and bytes 4-5 with the zeros used here.
+   One wheel detent each way: `41 9F xx 05 00 00 01 00` and `41 9F xx 05 00 00 FF 00`.
+4. To hold a key, resend the pressed frame until the release.

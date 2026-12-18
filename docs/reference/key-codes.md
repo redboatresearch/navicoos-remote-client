@@ -5,51 +5,28 @@ Two numbering schemes meet in a remote key press:
 1. **Button index** (1 to 12): Navico's button enum, used only in the PING_REPLY table and the lock-bypass list.
 2. **Linux key code** (`KEY_*` from `linux/input-event-codes.h`): what the KEY message carries.
 
-The display then maps the Linux code to a function through its keymap. A code reaches the display's software only if it is in the virtual input device's fixed key list and in the keymap.
+The display acts on a code only if it accepts that code from the remote and has a function for it.
 
 The PING_REPLY table tells a client which buttons the product's bezel has. It does not limit what the display accepts.
 
 ## Button index enum
 
-| Index | Name | Linux code | Function | Label in this client | Client sends it? |
-|---|---|---|---|---|---|
-| 1 | `page` | 25 `KEY_P` | Pages | Page | yes, when reported |
-| 2 | `menu` | 50 `KEY_M` | Menu | Menu | yes, when reported |
-| 3 | `zoomin` | 78 `KEY_KPPLUS` | Zoom in (`+`) | Zoom In | yes, when reported |
-| 4 | `zoomout` | 74 `KEY_KPMINUS` | Zoom out (`-`) | Zoom Out | yes, when reported |
-| 5 | `power` | 16 `KEY_Q` | Power | Power | yes, when reported |
-| 6 | `waypoint` | 45 `KEY_X` | Mark / waypoint | (none before this branch) | no before this branch; yes on it |
-| 7 | `enter` | 28 `KEY_ENTER` | Enter | Enter | yes, when reported |
-| 8 | `cancel` | 1 `KEY_ESC` | Exit / Cancel | Cancel | yes, when reported |
-| 9 | `mob` | 44 `KEY_Z` | MOB | MOB | yes, when reported |
-| 10 | `goto` | 34 `KEY_G` | Goto | Goto | yes, when reported |
-| 11 | `mark` | 45 `KEY_X` | Mark / waypoint | Mark | yes, when reported |
-| 12 | `user` | 38 `KEY_L` | WheelKey (user key) | WheelKey | yes, when reported |
+| Index | Name | Linux code | Function |
+|---|---|---|---|
+| 1 | `page` | 25 `KEY_P` | Pages |
+| 2 | `menu` | 50 `KEY_M` | Menu |
+| 3 | `zoomin` | 78 `KEY_KPPLUS` | Zoom in (`+`) |
+| 4 | `zoomout` | 74 `KEY_KPMINUS` | Zoom out (`-`) |
+| 5 | `power` | 16 `KEY_Q` | Power |
+| 6 | `waypoint` | 45 `KEY_X` | Mark / waypoint |
+| 7 | `enter` | 28 `KEY_ENTER` | Enter |
+| 8 | `cancel` | 1 `KEY_ESC` | Exit / Cancel |
+| 9 | `mob` | 44 `KEY_Z` | MOB |
+| 10 | `goto` | 34 `KEY_G` | Goto |
+| 11 | `mark` | 45 `KEY_X` | Mark / waypoint |
+| 12 | `user` | 38 `KEY_L` | WheelKey (user key) |
 
 `waypoint` and `mark` share `KEY_X`; the enum separates them, but the display receives the same key.
-
-### Action IDs
-
-The browser does not send these key names or codes. It sends the action IDs defined in [`packages/protocol`](../../packages/protocol/src/index.ts), and the relay turns each into key presses with its own timing. A key with a different long-press function has two IDs.
-
-| Key name | Action IDs |
-|---|---|
-| `page` | `page` |
-| `menu` | `menu` |
-| `zoomin` | `zoom_in` |
-| `zoomout` | `zoom_out` |
-| `power` | `system_controls` (short press), `power_off` (long press) |
-| `waypoint` | `waypoint` |
-| `enter` | `enter` |
-| `cancel` | `cancel` |
-| `mob` | `mob_trigger` |
-| `goto` | `goto` (short press), `goto_direct` (long press) |
-| `mark` | `mark` |
-| `user` | `wheelkey` (short press), `wheelkey_alt` (long press) |
-
-The remaining action IDs have no key on port 6633: `touch` is the TOUCH message, and `rotary_step`, `dpad_move`, `win_cycle`, `win_maximize` and `text_input` need another transport. STBY/AUTO has no action ID.
-
-The reference client's 11-entry `BUTTON_MAP` is the NSS evo3 table without index 6. Index 6 appears only on Elite Ti and HDS Touch.
 
 ## Key tables per product family
 
@@ -65,13 +42,12 @@ What each family reports in PING_REPLY on NOS 18 to NOS 22.
 | HDS Touch | `page:25 zoomin:78 zoomout:74 power:16 waypoint:45 mob:44` | 6 |
 | GO XSE/XSR, Vulcan | `page:25 power:16` | 2 |
 | NSO evo3 | `power:16 page:25 user:38` | 3 |
-| One further family (model not identified) | none; remote control and touch disabled | 0 |
 
-Every family that allows remote control sets the lock-bypass list to Pages only. Which table a Zeus 3S reports is not yet confirmed; see [open-questions.md](open-questions.md).
+Products with remote control disabled report no buttons and set PING_REPLY flag bits 0 and 1. Every family that allows remote control sets the lock-bypass list to Pages only. For the Zeus 3S, see [open-questions.md](open-questions.md#keys) item 6.
 
 ## Keys the display accepts over 6633
 
-Each connection's virtual input device declares the same fixed list of 58 key codes on every firmware generation from 2014 to NOS 22. A KEY message with any other code is dropped.
+The display accepts these codes in a KEY message and drops any other:
 
 | Group | Linux codes |
 |---|---|
@@ -82,33 +58,32 @@ Each connection's virtual input device declares the same fixed list of 58 key co
 | Function | `KEY_F1` to `KEY_F10` (59-68) |
 | Modifiers | `KEY_LEFTSHIFT` 42, `KEY_LEFTALT` 56 |
 
-Not in the list, so not sendable: the arrow keys (103, 105, 106, 108), `KEY_KPENTER` (96), `KEY_POWER`, and every media key. The device also never produces wheel events.
+The arrow keys (103, 105, 106, 108), `KEY_KPENTER` (96), `KEY_POWER` and the media keys are dropped.
 
 ### Codes that do something
 
-The NOS 20 and NOS 22 keymap has 18 entries. Of those, the ones in the 58-code list are the twelve button-table codes above plus two more:
+Of the accepted codes, the display acts on the button codes in the enum table and two more:
 
 | Linux code | Function | Status |
 |---|---|---|
-| 30 `KEY_A` | STBY/AUTO autopilot key. Displays with a physical STBY/AUTO key use this code. | No family lists it in its button table. Untested. See the safety note below. |
+| 30 `KEY_A` | STBY/AUTO autopilot key, the code a physical STBY/AUTO key sends. No family lists it in its button table. | Untested. See the safety note below. |
 | 46 `KEY_C` | Toggle split-screen window, the same function as WIN on the NMEA 2000 remote. Only the HDS Gen3 / HDS Carbon keypad has a key that sends it. | Untested. |
-| any button-table code on a family that does not report it | as in the enum table, e.g. Menu, Enter, Cancel, Mark, MOB, Goto or WheelKey on a Vulcan, which reports only Page and Power | The display injects it. Whether a product without that bezel key acts on it is untested. |
-| 17 `KEY_W` | Unknown function | Mapped only on the December 2014 Vulcan software; not in the NOS 20/22 keymap. |
 
-On this branch the browser client offers the full button-index set (indices 1 to 12) whether or not the display reports them, marked as unreported, and does not offer STBY/AUTO.
+A button code that a family does not report is still accepted, for example Menu, Enter or MOB on a Vulcan, which reports only Page and Power. Whether a product without that bezel key acts on it is [open-questions](open-questions.md#keys) item 1.
 
-**Safety.** STBY/AUTO engages or disengages the autopilot on a boat with one connected. It stays out of the UI until tested on a bench unit without a pilot.
+Older display software does nothing with WheelKey (`KEY_L` 38), even when it is sent.
+
+**Safety.** STBY/AUTO engages or disengages the autopilot on a boat with one connected. It stays out of the UI.
 
 ### Codes that cannot be produced
 
 | Input | Why |
 |---|---|
-| Cursor arrows / D-pad | The arrow codes are in the keymap but not in the 58-code list. Touch drag is the substitute; the NMEA 2000 remote protocol carries arrows ([../protocols/nmea2000-remote.md](../protocols/nmea2000-remote.md)). |
-| Rotary knob turns | The knob is a separate input device on the display; the 6633 virtual device is not connected to it and never produces wheel events. Zoom In/Zoom Out are the substitute. |
+| Cursor arrows / D-pad | The display drops the arrow codes from the remote. Touch drag is the substitute; the NMEA 2000 remote protocol carries arrows ([../protocols/nmea2000-remote.md](../protocols/nmea2000-remote.md)). |
+| Rotary knob turns | 6633 has no message for knob turns. Zoom In/Zoom Out are the substitute. |
 | Rotary press | Available: the physical press sends `KEY_ENTER` 28, the same code as button 7. |
-| NSS evo3 / HDS Gen3 keypad Enter | The physical keypad Enter sends `KEY_KPENTER` 96, which maps to a different Enter key from the 28 the remote can send. Whether every screen treats them alike is untested. |
-| Letters, digits, space, backspace, F-keys | In the 58-code list but not in the keymap, so dropped. Text entry needs the on-screen keyboard via touch. |
-| `KEY_H`, `KEY_J`, `KEY_K` | Sent by the HDS Live 12/16 keypad but not in the keymap. |
+| NSS evo3 / HDS Gen3 keypad Enter | The physical keypad Enter sends `KEY_KPENTER` 96, which the remote cannot send. See [open-questions](open-questions.md#keys) item 5. |
+| Letters, digits, space, backspace, F-keys | Accepted, but the display has no function for them. Text entry needs the on-screen keyboard via touch. |
 | Brightness, night mode, standby | No dedicated key codes. Power (16) opens the System Controls dialog; the rest is touch. |
 | Multi-finger gestures | One touch point only; see [messages.md](messages.md#0x1001-touch). |
 

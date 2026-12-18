@@ -2,7 +2,7 @@
 
 Framing for every message: `uint16 length` (bytes after this field), `uint16 opcode`, body. All integers big-endian. Offsets below are from the start of the frame, so the opcode is at offset 2 and the body starts at offset 4. See [transport-and-session.md](transport-and-session.md) for the session rules.
 
-The layouts are the same on every firmware generation from 2014 to NOS 22 (see [version-differences.md](version-differences.md)).
+These layouts apply to units from 2014 to NOS 22.
 
 ---
 
@@ -18,7 +18,7 @@ Client to MFD. Requests device information. Accepted in any connection state.
 
 Body must be at least 4 bytes; shorter frames are dropped without a reply.
 
-The value `0x4403D7C3` that this client sends is a ping id, not a magic number: the display accepts any value.
+The reference client sends `0x4403D7C3`. It is a ping id, not a magic number: the display accepts any value.
 
 Example:
 
@@ -46,13 +46,11 @@ MFD to client, in reply to PING.
 | 97 | 8n | entries | buttons | per entry: `u32 button_index`, `u32 linux_keycode` |
 | 97+8n | 2 | u16 | x_pixels | screen width in pixels |
 | 99+8n | 2 | u16 | y_pixels | screen height in pixels |
-| 101+8n | 2 | u16 | x_mm | intended as physical width in mm; current firmware sends the pixel width |
-| 103+8n | 2 | u16 | y_mm | intended as physical height in mm; current firmware sends the pixel height |
+| 101+8n | 2 | u16 | x_mm | meant as physical width in mm; displays send the pixel width |
+| 103+8n | 2 | u16 | y_mm | meant as physical height in mm; displays send the pixel height |
 | 105+8n | 4 | | (unset) | `length` covers 4 more bytes than the display fills in; ignore their contents |
 
 The button entries are the product family's key table, one per bezel button. Button indices are listed in [key-codes.md](key-codes.md).
-
-**Correction to this client.** `core.py` and `control.ts` read the strings at frame offsets 8, 40 and 72 (one byte early) and treat 24 bytes as the version. Because offset 8 is always zero, the first string always decoded as empty. The button count and table offsets were right: the client reads the low byte of `button_count` at offset 96 and entries from offset 97. On this branch `control.ts` reads model, friendly name and version from offsets 9, 41 and 73, reads the flags word, and reads `button_count` as a u32.
 
 Example layout for a two-button table (Page and Power, as a Vulcan reports), 1280x720 screen. String contents are illustrative:
 
@@ -193,11 +191,11 @@ Processing:
 2. If the display is locked, the keycode must appear in the reported key table and that entry's button index must be in the lock-bypass list; otherwise the key is dropped.
 3. If the display is unlocked, there is **no check against the key table**. Any keycode goes through.
 4. `value` must be 0 or 1. Other values (including 2, the Linux autorepeat value) are dropped.
-5. The display injects the key press or release into its input system.
+5. The display handles the press or release as it would a bezel key.
 
-Codes outside the virtual input device's fixed 58-code list are dropped, whatever the key table says. The list is in [key-codes.md](key-codes.md#keys-the-display-accepts-over-6633).
+Codes the display does not accept from the remote are dropped, whatever the key table says. The accepted codes are in [key-codes.md](key-codes.md#keys-the-display-accepts-over-6633).
 
-Long press: the display sees a real key-down and key-up, so holding is done by delaying the release message. The display's own long-press timers (Pages, STBY/AUTO and others) then apply. This client sent press and release back to back, which can only produce short presses; on this branch the browser sends press on `pointerdown` and release on `pointerup`.
+Long press: the display sees a real key-down and key-up, so holding is done by delaying the release message. The display's own long-press timers (Pages, STBY/AUTO and others) then apply.
 
 Example (Pages press, then release):
 
